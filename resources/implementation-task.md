@@ -14,7 +14,7 @@
   - Do NOT touch `.codex-tasks/`.
 
 ## 3. Architectural Design & Implementation Plan
-<!-- Provide concrete, unambiguous engineering instructions: data models, function/method signatures, algorithms, error handling, and edge cases. -->
+<!-- Specify concrete contracts: data models, function/method signatures, invariants, error handling, and edge cases. Avoid writing full boilerplate code. -->
 1. **Step 1**: ...
 2. **Step 2**: ...
 3. **Edge Cases & Error Handling**: ...
@@ -26,7 +26,7 @@ Run the following command(s) inside the workspace before finishing and fix any e
 ```
 
 ## 5. Required Final Summary Format
-In your final response message, provide a structured report with:
+In your final response message, provide a concise structured report with:
 1. **Changed Files**: List of every created/modified file and a 1-line summary of each change.
 2. **Verification Output**: Exact command(s) run and pass/fail status.
 3. **Deviations / Risks**: Any assumptions made or edge cases requiring the architect's attention.

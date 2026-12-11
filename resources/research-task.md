@@ -10,7 +10,7 @@
 - **Mode**: Read-only (`--sandbox read-only`). Do NOT modify any files.
 
 ## 3. Expected Deliverable Format
-Provide a concise, evidence-backed report in your final response containing:
+Provide a concise, evidence-backed report (aim for < 150 lines) in your final response containing:
 1. **Direct Answers**: Concrete answers to each research question above.
 2. **Code Citations**: Exact relative file paths, symbol names, and line numbers supporting every finding.
 3. **Risks / Recommendations**: Potential pitfalls, coupling issues, or edge cases discovered.
