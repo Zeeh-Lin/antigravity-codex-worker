@@ -39,7 +39,7 @@ Antigravity (Architect / Reviewer)      Workspace (.codex-tasks/)           Open
 - **Silent Log Offloading**: Streams verbose Codex output to `.codex-tasks/<id>.log` by default (printing only a compact status receipt, or tailing the last 40 lines on error) so background task completions never flood the main context. Pass `-StreamOutput` / `--stream-output` when live console streaming is desired.
 - **Zero-Commit Net Delta Patch**: Uses a temporary Git index (`GIT_INDEX_FILE` + `git write-tree`, never touching `HEAD`, staging area, or commits) to isolate **only** Codex's changes from each run into `.codex-tasks/<id>.patch` — even on dirty working trees, untracked source files, rework rounds, or multi-unit workflows.
 - **Context-Lean Subagent Research & Tiered Diff Review**: Keeps the architect's context window clean by isolating broad codebase discovery and large diff audits in read-only subagents, and enforces a one-unit-per-turn stopping rule for multi-phase projects.
-- **Per-Task Model & Thinking Effort Control**: Dynamically override `--model` (`-Model`) and `model_reasoning_effort` (`-ReasoningEffort`: `minimal` | `low` | `medium` | `high` | `xhigh` | `max` | `ultra`) per task without mutating `~/.codex/config.toml`.
+- **Per-Task Model & Thinking Effort Control**: Defaults to `gpt-6.3-astra` with `medium` reasoning effort, and supports per-task overrides via `-Model` and `-ReasoningEffort` (`minimal` | `low` | `medium` | `high` | `xhigh` | `max` | `ultra` | `persistent`) without mutating `~/.codex/config.toml`.
 - **Clean Git Hygiene**: Automatically registers `.codex-tasks/` in local `.git/info/exclude` (supporting standard repos and Git worktrees) so task artifacts never pollute `git status` or `.gitignore`.
 
 ### Prerequisites
@@ -82,7 +82,7 @@ Start a new conversation in Antigravity and prompt naturally:
 2. **静默日志分流（防止主上下文被过程输出淹没）**：脚本默认将 Codex 实时流式输出静默写入 `.codex-tasks/<id>.log`，仅向主对话返回几行结构化回执（状态、耗时、Summary/Log/Patch 路径与精简 `--stat`；仅失败时附带最后 40 行错误日志）。如需实时看终端流输出，可加 `-StreamOutput` / `--stream-output`。
 3. **零提交增量快照（脏工作区与多单元同样精准隔离 Diff）**：在派发前后通过临时 Git 索引（不改 `HEAD`、不动暂存区、不产生提交）快照工作树，自动生成仅包含**本轮 Codex 净改动**的 `.codex-tasks/<id>.patch`。即便仓库原本有未提交改动、未跟踪源码或处于多轮返工，审查视图依然干净精准。
 4. **分层隔离调研与分级审查**：小任务直接速读直审，保持零心智负担；中大型多文件任务自动通过只读子代理（`research` / `codex --sandbox read-only`）隔离重型代码探索与全量 `.patch` 逐行审计，并遵循“每单元独立验收后收口暂停”的纪律，避免大工程冲爆主上下文窗口。
-5. **按需指定模型与思考强度**：每次派发可单独指定 `-Model` 与 `-ReasoningEffort`（`minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `ultra`），不影响 `~/.codex/config.toml` 默认配置。
+5. **默认与按需指定模型及思考强度**：默认采用 `gpt-6.3-astra` 与 `medium` 思考强度，也可每次派发单独通过 `-Model` 与 `-ReasoningEffort`（`minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `ultra` / `persistent`）覆盖，不影响 `~/.codex/config.toml` 配置。
 
 ### 快速安装（全局生效）
 ```powershell

@@ -80,8 +80,8 @@ bash "<skill-dir>/scripts/run-codex.sh" --work-dir "<workspace-abs-path>" --spec
 ```
 
 Optional flags supported by `run-codex.ps1` (and `--kebab-case` equivalents in `run-codex.sh`):
-- `-Model "<model-slug>"` (`--model`): Overrides Codex's default model for this run. Omit unless requested.
-- `-ReasoningEffort "<level>"` (`--reasoning-effort`): Overrides Codex's thinking effort (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`). Omit unless requested.
+- `-Model "<model-slug>"` (`--model`): Defaults to `gpt-6.3-astra`. Omit unless overriding (pass `""` to use `~/.codex/config.toml`).
+- `-ReasoningEffort "<level>"` (`--reasoning-effort`): Defaults to `medium` (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, `persistent`). Omit unless overriding (pass `""` to use `~/.codex/config.toml`).
 - `-ResumeLast` (`--resume-last`): Resumes the most recent Codex session in `-WorkDir` (use for Stage 5 rework; automatically generates a rework-only `.patch`).
 - `-SkipGitCheck` (`--skip-git-check`): Allows execution outside a Git repository when explicitly requested.
 - `-Image "<file-path>"` (`--image`): Attaches reference screenshot/mockup file(s) to the prompt.

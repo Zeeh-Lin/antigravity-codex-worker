@@ -11,10 +11,10 @@ param(
     [ValidateSet("read-only", "workspace-write", "danger-full-access")]
     [string]$Sandbox = "workspace-write",
 
-    [string]$Model = "",
+    [string]$Model = "gpt-6.3-astra",
 
-    [ValidateSet("", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")]
-    [string]$ReasoningEffort = "",
+    [ValidateSet("", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")]
+    [string]$ReasoningEffort = "medium",
 
     [switch]$ResumeLast,
 
