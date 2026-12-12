@@ -1,318 +1,180 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$SpecFile,
-
-    [Parameter(Mandatory = $true)]
-    [string]$SummaryFile,
-
+    [Parameter(Mandatory = $true)][string]$SpecFile,
+    [Parameter(Mandatory = $true)][string]$SummaryFile,
     [string]$WorkDir = (Get-Location).Path,
-
-    [ValidateSet("read-only", "workspace-write", "danger-full-access")]
-    [string]$Sandbox = "workspace-write",
-
+    [ValidateSet("read-only", "workspace-write", "danger-full-access")][string]$Sandbox = "workspace-write",
     [string]$Model = "gpt-6.3-astra",
-
-    [ValidateSet("", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")]
-    [string]$ReasoningEffort = "medium",
-
+    [ValidateSet("", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")][string]$ReasoningEffort = "medium",
     [switch]$ResumeLast,
-
     [switch]$SkipGitCheck,
-
     [string[]]$Image = @(),
-
     [string]$LogFile = "",
-
     [string]$DiffFile = "",
-
     [switch]$StreamOutput
 )
 
 $ErrorActionPreference = "Stop"
+if (Test-Path Variable:PSNativeCommandUseErrorActionPreference) { $PSNativeCommandUseErrorActionPreference = $false }
 
-# Ensure clean UTF-8 (no BOM) for both stdin piping to native binaries and console output
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $OutputEncoding = $utf8NoBom
-[Console]::InputEncoding  = $utf8NoBom
+[Console]::InputEncoding = $utf8NoBom
 [Console]::OutputEncoding = $utf8NoBom
 
-function Derive-CompanionPath {
-    param(
-        [string]$BasePath,
-        [string]$NewExtension
-    )
-    if ($BasePath -match '-summary\.md$') {
-        return ($BasePath -replace '-summary\.md$', $NewExtension)
-    }
-    if ($BasePath -match '\.md$') {
-        return ($BasePath -replace '\.md$', $NewExtension)
-    }
-    return ($BasePath + $NewExtension)
+function Get-CompanionPath([string]$Base, [string]$Ext) {
+    if ($Base -match '-summary\.md$') { return ($Base -replace '-summary\.md$', $Ext) }
+    if ($Base -match '\.md$') { return ($Base -replace '\.md$', $Ext) }
+    return ($Base + $Ext)
 }
 
-function Resolve-GitPath {
-    param(
-        [string]$RepoDir,
-        [string]$GitRelPath
-    )
-    $lines = @(& git -C $RepoDir rev-parse --git-path $GitRelPath 2>$null)
-    if ($LASTEXITCODE -ne 0 -or $lines.Count -eq 0 -or [string]::IsNullOrWhiteSpace($lines[0])) {
-        return $null
-    }
-    $raw = $lines[0].Trim()
-    if ([System.IO.Path]::IsPathRooted($raw)) {
-        return [System.IO.Path]::GetFullPath($raw)
-    }
-    return [System.IO.Path]::GetFullPath((Join-Path $RepoDir $raw))
+function Invoke-GitRaw([string]$Dir, [string]$ArgsStr) {
+    $psi = [System.Diagnostics.ProcessStartInfo]::new("git", "-C `"$Dir`" -c core.quotepath=false $ArgsStr")
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = $utf8NoBom
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $errTask = $p.StandardError.ReadToEndAsync()
+    $out = $p.StandardOutput.ReadToEnd()
+    $p.WaitForExit()
+    [void]$errTask.GetAwaiter().GetResult()
+    return @{ Code = $p.ExitCode; Out = $out }
 }
 
-function Get-WorkspaceTreeSnapshot {
-    param(
-        [string]$GitRoot,
-        [string]$TempDir,
-        [int64]$MaxUntrackedBytes = 1048576
-    )
-    $tmpIdx = Join-Path $TempDir ("codex-snap-" + [System.Guid]::NewGuid().ToString("N") + ".idx")
-    $pathspecFile = Join-Path $TempDir ("codex-snap-" + [System.Guid]::NewGuid().ToString("N") + ".paths")
-    $hadPrevIdx = Test-Path Env:GIT_INDEX_FILE
-    $prevIdx = $env:GIT_INDEX_FILE
+function Resolve-GitPath([string]$Dir, [string]$Rel) {
+    $r = Invoke-GitRaw $Dir "rev-parse --git-path `"$Rel`""
+    if ($r.Code -ne 0 -or [string]::IsNullOrWhiteSpace($r.Out)) { return $null }
+    $p = ($r.Out -split "`r?`n")[0].Trim()
+    return [System.IO.Path]::GetFullPath($(if ([System.IO.Path]::IsPathRooted($p)) { $p } else { Join-Path $Dir $p }))
+}
 
-    $prevEap = $ErrorActionPreference
-    $hasNativeEap = Test-Path Variable:PSNativeCommandUseErrorActionPreference
-    if ($hasNativeEap) {
-        $prevNativeEap = $PSNativeCommandUseErrorActionPreference
-        $PSNativeCommandUseErrorActionPreference = $false
-    }
-    $ErrorActionPreference = "Continue"
-
+function Get-DirtyPaths([string]$GitRoot) {
+    $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     try {
-        # Seed temporary index from real git index without modifying user's staging area or HEAD
-        $realIdx = Resolve-GitPath -RepoDir $GitRoot -GitRelPath "index"
-        if ($realIdx -and (Test-Path -LiteralPath $realIdx -PathType Leaf)) {
-            [System.IO.File]::Copy($realIdx, $tmpIdx, $true)
+        $r = Invoke-GitRaw $GitRoot "status --porcelain -uall -z"
+        if ($r.Code -eq 0 -and $r.Out) {
+            $toks = $r.Out -split "`0"
+            for ($i = 0; $i -lt $toks.Length; $i++) {
+                if ($toks[$i].Length -lt 4) { continue }
+                [void]$set.Add($toks[$i].Substring(3))
+                if (($toks[$i][0] -eq 'R' -or $toks[$i][0] -eq 'C') -and ($i + 1) -lt $toks.Length -and $toks[$i + 1]) {
+                    $i++; [void]$set.Add($toks[$i])
+                }
+            }
         }
+    } catch { }
+    return $set
+}
 
+function Get-TreeSnapshot([string]$GitRoot, [string]$TmpDir, [int64]$MaxBytes = 1048576) {
+    $id = [System.Guid]::NewGuid().ToString("N")
+    $tmpIdx = Join-Path $TmpDir "codex-snap-$id.idx"
+    $psFile = Join-Path $TmpDir "codex-snap-$id.paths"
+    $hadIdx = Test-Path Env:GIT_INDEX_FILE; $prevIdx = $env:GIT_INDEX_FILE
+    try {
+        $realIdx = Resolve-GitPath $GitRoot "index"
+        if ($realIdx -and (Test-Path -LiteralPath $realIdx -PathType Leaf)) { [System.IO.File]::Copy($realIdx, $tmpIdx, $true) }
         $env:GIT_INDEX_FILE = $tmpIdx
+        [void](Invoke-GitRaw $GitRoot "add -u --")
 
-        # Stage modifications & deletions to tracked/staged files into the temporary index
-        & git -C $GitRoot add -u -- 2>$null | Out-Null
-
-        # Stage small untracked non-ignored files (skip large binaries/databases > MaxUntrackedBytes)
-        $psi = [System.Diagnostics.ProcessStartInfo]::new()
-        $psi.FileName = "git"
-        $psi.Arguments = "-C `"$GitRoot`" -c core.quotepath=false ls-files --others --exclude-standard -z"
-        $psi.UseShellExecute = $false
-        $psi.RedirectStandardOutput = $true
-        $psi.RedirectStandardError = $true
-        $psi.StandardOutputEncoding = $utf8NoBom
-        $proc = [System.Diagnostics.Process]::Start($psi)
-        $rawUntracked = $proc.StandardOutput.ReadToEnd()
-        $proc.WaitForExit()
-
-        if ($proc.ExitCode -eq 0 -and -not [string]::IsNullOrEmpty($rawUntracked)) {
-            $eligible = [System.Collections.Generic.List[string]]::new()
-            foreach ($rel in ($rawUntracked -split "`0")) {
-                if ([string]::IsNullOrEmpty($rel)) { continue }
-                $full = Join-Path $GitRoot ($rel -replace '/', [System.IO.Path]::DirectorySeparatorChar)
-                if ([System.IO.File]::Exists($full)) {
-                    try {
-                        $info = [System.IO.FileInfo]::new($full)
-                        if ($info.Length -le $MaxUntrackedBytes) {
-                            $eligible.Add($rel)
-                        }
-                    } catch { }
-                }
-            }
-            if ($eligible.Count -gt 0) {
-                $ms = [System.IO.MemoryStream]::new()
-                try {
-                    foreach ($item in $eligible) {
-                        $bytes = $utf8NoBom.GetBytes($item)
-                        $ms.Write($bytes, 0, $bytes.Length)
-                        $ms.WriteByte(0)
+        $u = Invoke-GitRaw $GitRoot "ls-files --others --exclude-standard -z"
+        if ($u.Code -eq 0 -and $u.Out) {
+            $ms = [System.IO.MemoryStream]::new()
+            try {
+                foreach ($rel in ($u.Out -split "`0")) {
+                    if (-not $rel) { continue }
+                    $full = Join-Path $GitRoot ($rel -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+                    if ([System.IO.File]::Exists($full) -and ([System.IO.FileInfo]::new($full)).Length -le $MaxBytes) {
+                        $b = $utf8NoBom.GetBytes($rel); $ms.Write($b, 0, $b.Length); $ms.WriteByte(0)
                     }
-                    [System.IO.File]::WriteAllBytes($pathspecFile, $ms.ToArray())
-                } finally {
-                    $ms.Dispose()
                 }
-                & git -C $GitRoot add --pathspec-from-file="$pathspecFile" --pathspec-file-nul 2>$null | Out-Null
-            }
+                if ($ms.Length -gt 0) {
+                    [System.IO.File]::WriteAllBytes($psFile, $ms.ToArray())
+                    [void](Invoke-GitRaw $GitRoot "add --pathspec-from-file=`"$psFile`" --pathspec-file-nul")
+                }
+            } finally { $ms.Dispose() }
         }
 
-        $treeLines = @(& git -C $GitRoot write-tree 2>$null)
-        if ($LASTEXITCODE -eq 0 -and $treeLines.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($treeLines[0])) {
-            return $treeLines[0].Trim()
-        }
+        $w = Invoke-GitRaw $GitRoot "write-tree"
+        if ($w.Code -eq 0 -and -not [string]::IsNullOrWhiteSpace($w.Out)) { return $w.Out.Trim() }
         return $null
-    }
-    catch {
-        return $null
-    }
+    } catch { return $null }
     finally {
-        if ($hadPrevIdx) {
-            $env:GIT_INDEX_FILE = $prevIdx
-        } else {
-            Remove-Item Env:GIT_INDEX_FILE -ErrorAction SilentlyContinue
-        }
-        if (Test-Path -LiteralPath $tmpIdx) { Remove-Item -LiteralPath $tmpIdx -Force -ErrorAction SilentlyContinue }
-        if (Test-Path -LiteralPath $pathspecFile) { Remove-Item -LiteralPath $pathspecFile -Force -ErrorAction SilentlyContinue }
-        $ErrorActionPreference = $prevEap
-        if ($hasNativeEap) { $PSNativeCommandUseErrorActionPreference = $prevNativeEap }
+        if ($hadIdx) { $env:GIT_INDEX_FILE = $prevIdx } else { Remove-Item Env:GIT_INDEX_FILE -ErrorAction SilentlyContinue }
+        Remove-Item -LiteralPath $tmpIdx, $psFile -Force -ErrorAction SilentlyContinue
     }
 }
 
-# 1. Resolve Codex CLI executable
-$codexExe = $null
+# 1. Resolve Codex CLI
 $cmd = Get-Command codex -ErrorAction SilentlyContinue
-if ($cmd) {
-    $codexExe = $cmd.Source
-}
+$codexExe = if ($cmd) { $cmd.Source } else { $null }
 if (-not $codexExe) {
-    $candidates = @(
+    $codexExe = @(
         (Join-Path $env:LOCALAPPDATA "Programs\OpenAI\Codex\bin\codex.exe"),
         (Join-Path $HOME ".codex\packages\standalone\current\bin\codex.exe"),
         (Join-Path $env:APPDATA "npm\codex.cmd")
-    )
-    foreach ($candidate in $candidates) {
-        if ($candidate -and (Test-Path -LiteralPath $candidate)) {
-            $codexExe = $candidate
-            break
-        }
-    }
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
 }
-if (-not $codexExe) {
-    Write-Error "[CODEX-WORKER] Could not locate codex executable. Ensure OpenAI Codex CLI is installed."
-    exit 127
-}
+if (-not $codexExe) { Write-Error "[CODEX-WORKER] Could not locate codex executable."; exit 127 }
 
-# 2. Validate paths and ensure output directories exist
+# 2. Validate & prepare paths
 $WorkDir     = [System.IO.Path]::GetFullPath($WorkDir)
 $SpecFile    = [System.IO.Path]::GetFullPath($SpecFile)
 $SummaryFile = [System.IO.Path]::GetFullPath($SummaryFile)
-if ([string]::IsNullOrWhiteSpace($LogFile)) {
-    $LogFile = Derive-CompanionPath -BasePath $SummaryFile -NewExtension ".log"
-} else {
-    $LogFile = [System.IO.Path]::GetFullPath($LogFile)
-}
-if ([string]::IsNullOrWhiteSpace($DiffFile)) {
-    $DiffFile = Derive-CompanionPath -BasePath $SummaryFile -NewExtension ".patch"
-} else {
-    $DiffFile = [System.IO.Path]::GetFullPath($DiffFile)
-}
+$LogFile     = [System.IO.Path]::GetFullPath($(if ($LogFile) { $LogFile } else { Get-CompanionPath $SummaryFile ".log" }))
+$DiffFile    = [System.IO.Path]::GetFullPath($(if ($DiffFile) { $DiffFile } else { Get-CompanionPath $SummaryFile ".patch" }))
+if (-not (Test-Path -LiteralPath $WorkDir -PathType Container)) { Write-Error "[CODEX-WORKER] WorkDir not found: $WorkDir"; exit 2 }
+if (-not (Test-Path -LiteralPath $SpecFile -PathType Leaf))     { Write-Error "[CODEX-WORKER] SpecFile not found: $SpecFile"; exit 2 }
 
-if (-not (Test-Path -LiteralPath $WorkDir -PathType Container)) {
-    Write-Error "[CODEX-WORKER] WorkDir does not exist: $WorkDir"
-    exit 2
-}
-if (-not (Test-Path -LiteralPath $SpecFile -PathType Leaf)) {
-    Write-Error "[CODEX-WORKER] SpecFile does not exist: $SpecFile"
-    exit 2
-}
+$specContent = Get-Content -LiteralPath $SpecFile -Raw -Encoding UTF8
+if ([string]::IsNullOrWhiteSpace($specContent)) { Write-Error "[CODEX-WORKER] SpecFile is empty: $SpecFile"; exit 2 }
 
 $summaryDir = Split-Path -Parent $SummaryFile
 foreach ($outPath in @($SummaryFile, $LogFile, $DiffFile)) {
-    $dir = Split-Path -Parent $outPath
-    if ($dir -and -not (Test-Path -LiteralPath $dir)) {
-        New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    }
-    if (Test-Path -LiteralPath $outPath) {
-        Remove-Item -LiteralPath $outPath -Force
-    }
+    $d = Split-Path -Parent $outPath
+    if ($d -and -not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+    if (Test-Path -LiteralPath $outPath) { Remove-Item -LiteralPath $outPath -Force }
 }
 
-# 3. Detect Git repository, auto-exclude .codex-tasks/, and capture pre-run workspace tree snapshot
-$gitRoot = $null
-$beforeTree = $null
-$hasGit = [bool](Get-Command git -ErrorAction SilentlyContinue)
-if ($hasGit) {
-    $prevEap = $ErrorActionPreference
-    $hasNativeEap = Test-Path Variable:PSNativeCommandUseErrorActionPreference
-    if ($hasNativeEap) {
-        $prevNativeEap = $PSNativeCommandUseErrorActionPreference
-        $PSNativeCommandUseErrorActionPreference = $false
-    }
-    $ErrorActionPreference = "Continue"
-    try {
-        $inLines = @(& git -C $WorkDir rev-parse --is-inside-work-tree 2>$null)
-        if ($LASTEXITCODE -eq 0 -and $inLines.Count -gt 0 -and $inLines[0].Trim() -eq "true") {
-            $topLines = @(& git -C $WorkDir rev-parse --show-toplevel 2>$null)
-            if ($LASTEXITCODE -eq 0 -and $topLines.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($topLines[0])) {
-                $gitRoot = [System.IO.Path]::GetFullPath($topLines[0].Trim())
-            }
+# 3. Git setup: auto-exclude .codex-tasks/, record pre-run dirty paths & tree snapshot
+$gitRoot = $null; $beforeTree = $null; $preDirty = $null
+if (Get-Command git -ErrorAction SilentlyContinue) {
+    $inTree = Invoke-GitRaw $WorkDir "rev-parse --is-inside-work-tree"
+    if ($inTree.Code -eq 0 -and $inTree.Out.Trim() -eq "true") {
+        $top = Invoke-GitRaw $WorkDir "rev-parse --show-toplevel"
+        if ($top.Code -eq 0 -and -not [string]::IsNullOrWhiteSpace($top.Out)) {
+            $gitRoot = [System.IO.Path]::GetFullPath($top.Out.Trim())
         }
-    } finally {
-        $ErrorActionPreference = $prevEap
-        if ($hasNativeEap) { $PSNativeCommandUseErrorActionPreference = $prevNativeEap }
     }
 }
-
 if ($gitRoot) {
-    $excludeFile = Resolve-GitPath -RepoDir $gitRoot -GitRelPath "info/exclude"
-    if ($excludeFile) {
-        $excludeDir = Split-Path -Parent $excludeFile
-        if ($excludeDir -and -not (Test-Path -LiteralPath $excludeDir)) {
-            New-Item -ItemType Directory -Path $excludeDir -Force | Out-Null
-        }
-        $existing = if (Test-Path -LiteralPath $excludeFile -PathType Leaf) {
-            Get-Content -LiteralPath $excludeFile -Encoding UTF8 -ErrorAction SilentlyContinue
-        } else { @() }
-        if ($existing -notcontains ".codex-tasks/") {
-            Add-Content -LiteralPath $excludeFile -Value "`n# Antigravity codex-worker task artifacts`n.codex-tasks/" -Encoding UTF8
-        }
+    $excl = Resolve-GitPath $gitRoot "info/exclude"
+    if ($excl) {
+        $ed = Split-Path -Parent $excl
+        if ($ed -and -not (Test-Path -LiteralPath $ed)) { New-Item -ItemType Directory -Path $ed -Force | Out-Null }
+        $lines = if (Test-Path -LiteralPath $excl -PathType Leaf) { Get-Content -LiteralPath $excl -Encoding UTF8 -ErrorAction SilentlyContinue } else { @() }
+        if ($lines -notcontains ".codex-tasks/") { Add-Content -LiteralPath $excl -Value "`n# Antigravity codex-worker task artifacts`n.codex-tasks/" -Encoding UTF8 }
     }
-
     if ($Sandbox -ne "read-only") {
-        $beforeTree = Get-WorkspaceTreeSnapshot -GitRoot $gitRoot -TempDir $summaryDir
+        if (-not $ResumeLast) { $preDirty = Get-DirtyPaths $gitRoot }
+        $beforeTree = Get-TreeSnapshot $gitRoot $summaryDir
     }
 }
 
-# 4. Build codex exec argument list
-$codexArgs = @(
-    "exec",
-    "--cd", $WorkDir,
-    "--sandbox", $Sandbox,
-    "--color", "never"
-)
-
-if ($ResumeLast) {
-    $codexArgs += @("resume", "--last")
-}
-if ($SkipGitCheck) {
-    $codexArgs += "--skip-git-repo-check"
-}
-if ($Model -ne "") {
-    $codexArgs += @("--model", $Model)
-}
-if ($ReasoningEffort -ne "") {
-    $codexArgs += @("-c", "model_reasoning_effort=`"$ReasoningEffort`"")
-}
-foreach ($img in $Image) {
-    if ($img) {
-        $codexArgs += @("--image", ([System.IO.Path]::GetFullPath($img)))
-    }
-}
-
+# 4. Build args & run Codex (offloading stdout/stderr to LogFile)
+$codexArgs = @("exec", "--cd", $WorkDir, "--sandbox", $Sandbox, "--color", "never")
+if ($ResumeLast)      { $codexArgs += @("resume", "--last") }
+if ($SkipGitCheck)    { $codexArgs += "--skip-git-repo-check" }
+if ($Model)           { $codexArgs += @("--model", $Model) }
+if ($ReasoningEffort) { $codexArgs += @("-c", "model_reasoning_effort=`"$ReasoningEffort`"") }
+foreach ($img in $Image) { if ($img) { $codexArgs += @("--image", [System.IO.Path]::GetFullPath($img)) } }
 $codexArgs += @("--output-last-message", $SummaryFile, "-")
 
-$specContent = Get-Content -LiteralPath $SpecFile -Raw -Encoding UTF8
-if ([string]::IsNullOrWhiteSpace($specContent)) {
-    Write-Error "[CODEX-WORKER] SpecFile is empty: $SpecFile"
-    exit 2
-}
-
-# 5. Run Codex with stdout/stderr offloaded to LogFile (keeps caller context lean)
-$stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
-$exitCode = 0
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
 Push-Location -LiteralPath $WorkDir
 try {
-    $prevEap = $ErrorActionPreference
-    $hasNativeEap = Test-Path Variable:PSNativeCommandUseErrorActionPreference
-    if ($hasNativeEap) {
-        $prevNativeEap = $PSNativeCommandUseErrorActionPreference
-        $PSNativeCommandUseErrorActionPreference = $false
-    }
-    $ErrorActionPreference = "Continue"
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
     try {
         if ($StreamOutput) {
             $specContent | & $codexExe @codexArgs 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $LogFile
@@ -320,22 +182,14 @@ try {
             $specContent | & $codexExe @codexArgs 2>&1 | ForEach-Object { "$_" } | Out-File -LiteralPath $LogFile -Encoding utf8
         }
         $exitCode = $LASTEXITCODE
-    }
-    finally {
-        $ErrorActionPreference = $prevEap
-        if ($hasNativeEap) { $PSNativeCommandUseErrorActionPreference = $prevNativeEap }
-    }
-}
-finally {
-    Pop-Location
-    $stopwatch.Stop()
-}
+    } finally { $ErrorActionPreference = $prevEap }
+} finally { Pop-Location; $sw.Stop() }
 
-$elapsedSec = [int][Math]::Round($stopwatch.Elapsed.TotalSeconds)
+$sec = [int][Math]::Round($sw.Elapsed.TotalSeconds)
 
-# 6. Emit concise structured completion receipt (+ automatic net delta patch when modified)
+# 5. Concise receipt + net delta patch
 if ($exitCode -ne 0) {
-    Write-Host "[CODEX-WORKER] Status  : FAILED (exit $exitCode, ${elapsedSec}s)"
+    Write-Host "[CODEX-WORKER] Status  : FAILED (exit $exitCode, ${sec}s)"
     Write-Host "[CODEX-WORKER] WorkDir : $WorkDir"
     Write-Host "[CODEX-WORKER] Log     : $LogFile"
     if (Test-Path -LiteralPath $LogFile -PathType Leaf) {
@@ -345,51 +199,34 @@ if ($exitCode -ne 0) {
     exit $exitCode
 }
 
-Write-Host "[CODEX-WORKER] Status  : OK (exit 0, ${elapsedSec}s)"
+Write-Host "[CODEX-WORKER] Status  : OK (exit 0, ${sec}s)"
 Write-Host "[CODEX-WORKER] WorkDir : $WorkDir"
 Write-Host "[CODEX-WORKER] Sandbox : $Sandbox | ResumeLast: $ResumeLast | Model: $(if ($Model) { $Model } else { '(default)' }) | Effort: $(if ($ReasoningEffort) { $ReasoningEffort } else { '(default)' })"
 Write-Host "[CODEX-WORKER] Log     : $LogFile"
-if (Test-Path -LiteralPath $SummaryFile -PathType Leaf) {
-    Write-Host "[CODEX-WORKER] Summary : $SummaryFile"
-} else {
-    Write-Host "[CODEX-WORKER] Summary : (warning: file not created at $SummaryFile)"
-}
+Write-Host "[CODEX-WORKER] Summary : $(if (Test-Path -LiteralPath $SummaryFile -PathType Leaf) { $SummaryFile } else { "(warning: not created at $SummaryFile)" })"
 
 if ($beforeTree -and $gitRoot) {
-    $afterTree = Get-WorkspaceTreeSnapshot -GitRoot $gitRoot -TempDir $summaryDir
-    if ($afterTree) {
-        if ($afterTree -eq $beforeTree) {
-            Write-Host "[CODEX-WORKER] Diff    : (no workspace changes)"
-        } else {
-            $prevEap = $ErrorActionPreference
-            $hasNativeEap = Test-Path Variable:PSNativeCommandUseErrorActionPreference
-            if ($hasNativeEap) {
-                $prevNativeEap = $PSNativeCommandUseErrorActionPreference
-                $PSNativeCommandUseErrorActionPreference = $false
-            }
-            $ErrorActionPreference = "Continue"
-            try {
-                & git -C $gitRoot -c core.quotepath=false diff --no-ext-diff --no-color --output="$DiffFile" $beforeTree $afterTree 2>$null
-                $statLines = @(& git -C $gitRoot -c core.quotepath=false diff --no-ext-diff --no-color --stat=100,80 $beforeTree $afterTree 2>$null)
-            } finally {
-                $ErrorActionPreference = $prevEap
-                if ($hasNativeEap) { $PSNativeCommandUseErrorActionPreference = $prevNativeEap }
-            }
-            $summaryStat = if ($statLines.Count -gt 0) { $statLines[-1].Trim() } else { "changes recorded" }
-            Write-Host "[CODEX-WORKER] Diff    : $DiffFile ($summaryStat)"
-            if ($statLines.Count -gt 0) {
-                Write-Host "--- Net Delta vs Pre-Run Snapshot ---"
-                $maxStatFiles = 40
-                if ($statLines.Count -gt ($maxStatFiles + 1)) {
-                    $statLines[0..($maxStatFiles - 1)] | ForEach-Object { Write-Host $_ }
-                    Write-Host " ... ($($statLines.Count - 1 - $maxStatFiles) more files; see $DiffFile)"
-                    Write-Host $statLines[-1]
-                } else {
-                    $statLines | ForEach-Object { Write-Host $_ }
-                }
-            }
+    $afterTree = Get-TreeSnapshot $gitRoot $summaryDir
+    if ($afterTree -eq $beforeTree) {
+        Write-Host "[CODEX-WORKER] Diff    : (no workspace changes)"
+    } elseif ($afterTree) {
+        [void](Invoke-GitRaw $gitRoot "diff --no-ext-diff --no-color --output=`"$DiffFile`" $beforeTree $afterTree")
+        $stat = (Invoke-GitRaw $gitRoot "diff --no-ext-diff --no-color --stat=100,80 $beforeTree $afterTree").Out.TrimEnd("`r", "`n")
+        $statLines = if ($stat) { @($stat -split "`r?`n") } else { @() }
+        Write-Host "[CODEX-WORKER] Diff    : $DiffFile ($(if ($statLines.Count) { $statLines[-1].Trim() } else { 'changes recorded' }))"
+        if (-not $ResumeLast -and $preDirty -and $preDirty.Count -gt 0) {
+            $ch = Invoke-GitRaw $gitRoot "diff --name-only --no-ext-diff -z $beforeTree $afterTree"
+            $ov = @($ch.Out -split "`0" | Where-Object { $_ -and $preDirty.Contains($_) })
+            if ($ov.Count -gt 0) { Write-Host "[CODEX-WORKER] Overlap : $($ov -join ', ') (had pre-existing uncommitted changes; pause auto-commit)" }
+        }
+        if ($statLines.Count -gt 0) {
+            Write-Host "--- Net Delta vs Pre-Run Snapshot ---"
+            if ($statLines.Count -gt 41) {
+                $statLines[0..39] | ForEach-Object { Write-Host $_ }
+                Write-Host " ... ($($statLines.Count - 41) more files; see $DiffFile)"
+                Write-Host $statLines[-1]
+            } else { $statLines | ForEach-Object { Write-Host $_ } }
         }
     }
 }
-
 exit 0

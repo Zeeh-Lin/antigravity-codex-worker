@@ -15,7 +15,7 @@ Different frontier models excel at different stages of software engineering, and
 2. **COMPOSE** — Antigravity writes a concise, contract-driven specification (`.codex-tasks/<id>-spec.md`) using strict scope templates.
 3. **SPAWN** — `run-codex.ps1` (Windows) or `run-codex.sh` (macOS/Linux) captures a zero-commit pre-run workspace tree snapshot, pipes the spec via UTF-8 `stdin` into `codex exec --sandbox workspace-write`, offloads streaming logs to `.codex-tasks/<id>.log`, captures Codex's report via `--output-last-message`, and automatically emits a net-delta `.codex-tasks/<id>.patch` + compact `--stat`.
 4. **REVIEW** — Antigravity runs tiered independent acceptance: reading small diffs directly, delegating medium/large `.patch` audits to isolated read-only subagents, and running local test/build suites independently.
-5. **VERDICT** — Approves changes (pausing cleanly between multi-unit milestones) or triggers up to 2 targeted rework rounds via `codex exec resume --last` (each with its own rework-only `.patch`).
+5. **VERDICT** — Approves changes with a safe, task-scoped local `git commit` (pausing cleanly between multi-unit milestones; skips commit and warns if task files overlap with pre-existing uncommitted edits) or triggers up to 2 targeted rework rounds via `codex exec resume --last` (each with its own rework-only `.patch`).
 
 ```text
 Antigravity (Architect / Reviewer)      Workspace (.codex-tasks/)           OpenAI Codex CLI
@@ -31,7 +31,7 @@ Antigravity (Architect / Reviewer)      Workspace (.codex-tasks/)           Open
    ├─ Read summary + delta stat
    ├─ Small diff: read .patch | Large diff: delegate .patch audit to read-only subagent
    ├─ Run tests / typecheck / linter independently
-   └─ Pass -> Report & pause per unit | Fail -> `codex exec resume --last` rework
+   └─ Pass -> Scoped git commit & pause per unit | Fail -> `codex exec resume --last` rework
 ```
 
 ### Key Features
@@ -40,7 +40,7 @@ Antigravity (Architect / Reviewer)      Workspace (.codex-tasks/)           Open
 - **Zero-Commit Net Delta Patch**: Uses a temporary Git index (`GIT_INDEX_FILE` + `git write-tree`, never touching `HEAD`, staging area, or commits) to isolate **only** Codex's changes from each run into `.codex-tasks/<id>.patch` — even on dirty working trees, untracked source files, rework rounds, or multi-unit workflows.
 - **Context-Lean Subagent Research & Tiered Diff Review**: Keeps the architect's context window clean by isolating broad codebase discovery and large diff audits in read-only subagents, and enforces a one-unit-per-turn stopping rule for multi-phase projects.
 - **Per-Task Model & Thinking Effort Control**: Defaults to `gpt-6.3-astra` with `medium` reasoning effort, and supports per-task overrides via `-Model` and `-ReasoningEffort` (`minimal` | `low` | `medium` | `high` | `xhigh` | `max` | `ultra` | `persistent`) without mutating `~/.codex/config.toml`.
-- **Clean Git Hygiene**: Automatically registers `.codex-tasks/` in local `.git/info/exclude` (supporting standard repos and Git worktrees) so task artifacts never pollute `git status` or `.gitignore`.
+- **Clean Git Hygiene & Safe Post-Review Auto-Commit**: Automatically registers `.codex-tasks/` in local `.git/info/exclude` (supporting standard repos and Git worktrees), keeps Codex forbidden from committing during execution, and performs a task-scoped local `git commit` only after Stage 4 review passes (automatically pausing if any modified file overlaps with pre-existing dirty/staged edits; never auto-pushes).
 
 ### Prerequisites
 - [Google Antigravity](https://antigravity.google/) IDE / CLI
@@ -83,6 +83,7 @@ Start a new conversation in Antigravity and prompt naturally:
 3. **零提交增量快照（脏工作区与多单元同样精准隔离 Diff）**：在派发前后通过临时 Git 索引（不改 `HEAD`、不动暂存区、不产生提交）快照工作树，自动生成仅包含**本轮 Codex 净改动**的 `.codex-tasks/<id>.patch`。即便仓库原本有未提交改动、未跟踪源码或处于多轮返工，审查视图依然干净精准。
 4. **分层隔离调研与分级审查**：小任务直接速读直审，保持零心智负担；中大型多文件任务自动通过只读子代理（`research` / `codex --sandbox read-only`）隔离重型代码探索与全量 `.patch` 逐行审计，并遵循“每单元独立验收后收口暂停”的纪律，避免大工程冲爆主上下文窗口。
 5. **默认与按需指定模型及思考强度**：默认采用 `gpt-6.3-astra` 与 `medium` 思考强度，也可每次派发单独通过 `-Model` 与 `-ReasoningEffort`（`minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `ultra` / `persistent`）覆盖，不影响 `~/.codex/config.toml` 配置。
+6. **验收通过后安全自动提交**：Codex 执行期间仍严禁提交，确保返工不产生脏历史；待 Stage 4 独立审查与测试全部通过后，由主 Agent 仅针对本轮改动文件执行本地 `git commit`（若与原有未提交/已暂存文件重叠则自动跳过并提醒，且绝不自动 `git push`）。
 
 ### 快速安装（全局生效）
 ```powershell
@@ -123,6 +124,10 @@ Delegation lifecycle inspired by [khanhbkqt/spawn-agent](https://github.com/khan
 ---
 
 ## Changelog / 更新记录
+
+### v1.2 (2026-12-12) — Default `gpt-6.3-astra` & Safe Post-Review Auto-Commit
+- **Default Model & Reasoning Effort / 默认模型与思考强度**：`run-codex.ps1` 与 `run-codex.sh` 默认模型调整为 `gpt-6.3-astra`、默认思考强度为 `medium`（同时补全 `persistent` 档位支持），不修改 `~/.codex/config.toml`，单次派发仍可随时覆盖。
+- **Safe Post-Review Scoped Auto-Commit / 验收通过后安全自动提交**：Stage 5 验收通过后由主 Agent 自动仅 `git add` 本轮任务改动文件并执行本地 `git commit`（不自动 `git push`）；启动器在脏工作区下自动检测与原有未提交改动的重叠文件并输出 `[CODEX-WORKER] Overlap` 提示，存在重叠或预暂存无关文件时自动跳过提交并提醒用户，避免误提交。
 
 ### v1.1 (2026-12-11) — Context-Lean & Auto Delta Diff Upgrade
 - **Silent Log Offloading / 静默日志分流**：`run-codex.ps1` 与 `run-codex.sh` 默认将 Codex 流式过程输出重定向至 `.codex-tasks/<id>.log`，仅返回精简状态回执（失败时自动附带最后 40 行日志），大幅降低主对话上下文污染；可选 `-StreamOutput` / `--stream-output` 恢复终端实时流输出。
