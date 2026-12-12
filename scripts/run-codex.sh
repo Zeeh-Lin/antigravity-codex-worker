@@ -65,9 +65,40 @@ snapshot_tree() {
   [[ -n "$sha" ]] && printf '%s' "$sha"
 }
 
-if command -v codex >/dev/null 2>&1; then CODEX_BIN="$(command -v codex)"
-elif [[ -x "$HOME/.codex/packages/standalone/current/bin/codex" ]]; then CODEX_BIN="$HOME/.codex/packages/standalone/current/bin/codex"
-else echo "[CODEX-WORKER] Could not locate codex executable in PATH." >&2; exit 127; fi
+version_gt() {
+  local IFS=. a b i
+  read -r -a a <<< "${1:-0.0.0}"
+  read -r -a b <<< "${2:-0.0.0}"
+  for i in 0 1 2 3; do
+    local ai="${a[i]:-0}" bi="${b[i]:-0}"
+    (( 10#$ai > 10#$bi )) && return 0
+    (( 10#$ai < 10#$bi )) && return 1
+  done
+  return 1
+}
+
+resolve_codex_bin() {
+  local cands=() c p best="" best_ver="0.0.0" out ver
+  while IFS= read -r c; do [[ -n "$c" && -x "$c" ]] && cands+=("$c"); done < <(type -aP codex 2>/dev/null || true)
+  for p in "$HOME/.codex/packages/app-server-daemon/current/bin/codex" "$HOME/.codex/packages/standalone/current/bin/codex"; do
+    [[ -x "$p" ]] && cands+=("$p")
+  done
+  (( ${#cands[@]} > 0 )) || return 1
+  best="${cands[0]}"
+  for c in "${cands[@]}"; do
+    out="$("$c" --version 2>/dev/null || true)"
+    ver="$(printf '%s' "$out" | sed -nE 's/.*([0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?).*/\1/p' | head -n 1)"
+    ver="${ver:-0.0.0}"
+    if version_gt "$ver" "$best_ver"; then
+      best_ver="$ver"
+      best="$c"
+    fi
+  done
+  printf '%s' "$best"
+}
+
+CODEX_BIN="$(resolve_codex_bin || true)"
+[[ -n "$CODEX_BIN" ]] || { echo "[CODEX-WORKER] Could not locate codex executable in PATH." >&2; exit 127; }
 
 [[ -d "$WORK_DIR" ]]  || { echo "[CODEX-WORKER] WorkDir not found: $WORK_DIR" >&2; exit 2; }
 [[ -s "$SPEC_FILE" ]] || { echo "[CODEX-WORKER] SpecFile missing or empty: $SPEC_FILE" >&2; exit 2; }

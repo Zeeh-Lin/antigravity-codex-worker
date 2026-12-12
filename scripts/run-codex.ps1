@@ -106,16 +106,90 @@ function Get-TreeSnapshot([string]$GitRoot, [string]$TmpDir, [int64]$MaxBytes = 
     }
 }
 
-# 1. Resolve Codex CLI
-$cmd = Get-Command codex -ErrorAction SilentlyContinue
-$codexExe = if ($cmd) { $cmd.Source } else { $null }
-if (-not $codexExe) {
-    $codexExe = @(
+function Resolve-CodexExecutable {
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $candidates = [System.Collections.Generic.List[string]]::new()
+    $addCandidate = {
+        param([string]$Path)
+        if ([string]::IsNullOrWhiteSpace($Path)) { return }
+        if (Test-Path -LiteralPath $Path -PathType Leaf) {
+            $full = [System.IO.Path]::GetFullPath($Path)
+            if ($seen.Add($full)) { $candidates.Add($full) }
+        }
+    }
+
+    foreach ($c in @(Get-Command codex -All -ErrorAction SilentlyContinue)) {
+        if ($c.Source) { & $addCandidate $c.Source }
+    }
+    foreach ($p in @(
+        (Join-Path $HOME ".codex\packages\app-server-daemon\current\bin\codex.exe"),
         (Join-Path $env:LOCALAPPDATA "Programs\OpenAI\Codex\bin\codex.exe"),
         (Join-Path $HOME ".codex\packages\standalone\current\bin\codex.exe"),
         (Join-Path $env:APPDATA "npm\codex.cmd")
-    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+    )) {
+        & $addCandidate $p
+    }
+
+    # Fast path: check Codex Desktop bundled CLI recorded in ~/.codex/config.toml
+    $foundAppCli = $false
+    $cfgPath = Join-Path $HOME ".codex\config.toml"
+    if (Test-Path -LiteralPath $cfgPath -PathType Leaf) {
+        try {
+            $cfgRaw = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+            if ($cfgRaw) {
+                $m = [regex]::Match($cfgRaw, '(?m)CODEX_CLI_PATH\s*=\s*([''"])([^''"]+)\1')
+                if ($m.Success) {
+                    $cfgCli = $m.Groups[2].Value
+                    if ($m.Groups[1].Value -eq '"') { $cfgCli = $cfgCli -replace '\\\\', '\' }
+                    if (Test-Path -LiteralPath $cfgCli -PathType Leaf) {
+                        & $addCandidate $cfgCli
+                        $foundAppCli = $true
+                    }
+                }
+            }
+        } catch { }
+    }
+
+    # Fallback: query Appx package only if config.toml path was absent/stale
+    if (-not $foundAppCli -and (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue)) {
+        try {
+            foreach ($pkg in @(Get-AppxPackage -Name OpenAI.Codex -ErrorAction SilentlyContinue)) {
+                if ($pkg.InstallLocation) {
+                    & $addCandidate (Join-Path $pkg.InstallLocation "app\resources\codex.exe")
+                }
+            }
+        } catch { }
+    }
+
+    if ($candidates.Count -eq 0) { return $null }
+    if ($candidates.Count -eq 1) { return $candidates[0] }
+
+    $bestPath = $candidates[0]
+    $bestVer = [version]"0.0.0"
+    $bestIsExe = $bestPath.EndsWith(".exe", [System.StringComparison]::OrdinalIgnoreCase)
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        foreach ($cand in $candidates) {
+            $ver = [version]"0.0.0"
+            try {
+                $out = (& $cand --version 2>$null | Out-String)
+                $vm = [regex]::Match($out, '(\d+\.\d+\.\d+(?:\.\d+)?)')
+                if ($vm.Success) { $ver = [version]$vm.Groups[1].Value }
+            } catch { }
+            $isExe = $cand.EndsWith(".exe", [System.StringComparison]::OrdinalIgnoreCase)
+            if ($ver -gt $bestVer -or ($ver -eq $bestVer -and $isExe -and -not $bestIsExe)) {
+                $bestVer = $ver
+                $bestPath = $cand
+                $bestIsExe = $isExe
+            }
+        }
+    } finally { $ErrorActionPreference = $prevEap }
+    return $bestPath
 }
+
+# 1. Resolve Codex CLI (prefer highest installed version)
+$codexExe = Resolve-CodexExecutable
 if (-not $codexExe) { Write-Error "[CODEX-WORKER] Could not locate codex executable."; exit 127 }
 
 # 2. Validate & prepare paths
