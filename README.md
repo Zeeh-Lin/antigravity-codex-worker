@@ -123,17 +123,36 @@ Delegation lifecycle inspired by [khanhbkqt/spawn-agent](https://github.com/khan
 
 ---
 
-## Changelog / 更新记录
+## Changelog
 
-### v1.2 (2026-12-12) — Default `gpt-6.3-astra` & Safe Post-Review Auto-Commit
-- **Default Model & Reasoning Effort / 默认模型与思考强度**：`run-codex.ps1` 与 `run-codex.sh` 默认模型调整为 `gpt-6.3-astra`、默认思考强度为 `medium`（同时补全 `persistent` 档位支持），不修改 `~/.codex/config.toml`，单次派发仍可随时覆盖。
-- **Safe Post-Review Scoped Auto-Commit / 验收通过后安全自动提交**：Stage 5 验收通过后由主 Agent 自动仅 `git add` 本轮任务改动文件并执行本地 `git commit`（不自动 `git push`）；启动器在脏工作区下自动检测与原有未提交改动的重叠文件并输出 `[CODEX-WORKER] Overlap` 提示，存在重叠或预暂存无关文件时自动跳过提交并提醒用户，避免误提交。
+### v1.2 (2026-12-12) — Default `gpt-6.3-astra`, Safe Post-Review Auto-Commit & Streamlined Footprint
+- **Default Model & Reasoning Effort**: Updated default settings in `run-codex.ps1` and `run-codex.sh` to `gpt-6.3-astra` with `medium` reasoning effort (plus `persistent` effort support), without modifying `~/.codex/config.toml`; per-task overrides remain fully supported.
+- **Safe Post-Review Scoped Auto-Commit**: After Stage 4 review and verification pass, the orchestrator automatically runs a task-scoped local `git commit` (never `git push`) over only the files changed in that task. Launchers detect overlap with pre-existing dirty/untracked files (`[CODEX-WORKER] Overlap`), and auto-commit is safely skipped with a warning whenever overlap or unrelated pre-staged changes exist.
+- **Streamlined Scripts & Leaner Skill Prompt**: Consolidated boilerplate in both launchers and tightened `SKILL.md` to keep execution and context overhead minimal.
 
 ### v1.1 (2026-12-11) — Context-Lean & Auto Delta Diff Upgrade
-- **Silent Log Offloading / 静默日志分流**：`run-codex.ps1` 与 `run-codex.sh` 默认将 Codex 流式过程输出重定向至 `.codex-tasks/<id>.log`，仅返回精简状态回执（失败时自动附带最后 40 行日志），大幅降低主对话上下文污染；可选 `-StreamOutput` / `--stream-output` 恢复终端实时流输出。
-- **Zero-Commit Pre-Run Snapshot & Net Delta Patch / 零提交工作区基线快照与净增量补丁**：派发前后通过临时 `GIT_INDEX_FILE` 自动快照工作树（不动 `HEAD`、暂存区与提交历史，跳过 >1 MB 未跟踪大文件，支持 Git worktree），自动输出仅包含本轮 Codex 净改动的 `.codex-tasks/<id>.patch` 与精简 `--stat`，彻底隔离脏工作区、未跟踪文件与多轮返工 diff。
-- **Tiered Subagent Research & Review / 分层子代理调研与审查**：`SKILL.md` 新增按规模分层策略——小任务保持直读直审零负担，大范围探索与中大型 `.patch` 审计委托给只读子代理隔离上下文。
-- **Multi-Unit Context Hygiene / 多单元上下文纪律**：明确“契约优先于伪代码”“等待期禁预读/翻日志”“多单元逐一收口暂停”规范，保持原有 7 文件轻量化结构与 100% 调用参数向后兼容。
+- **Silent Log Offloading**: `run-codex.ps1` and `run-codex.sh` now redirect streaming Codex output to `.codex-tasks/<id>.log` by default, returning only a compact status receipt (plus the last 40 log lines on failure) to prevent main-context bloat; pass `-StreamOutput` / `--stream-output` for live console output.
+- **Zero-Commit Pre-Run Snapshot & Net Delta Patch**: Captures pre- and post-run workspace tree snapshots via a temporary `GIT_INDEX_FILE` (without touching `HEAD`, staging area, or commits; skips untracked files > 1 MB and supports Git worktrees) to emit a clean `.codex-tasks/<id>.patch` and compact `--stat` containing only that run's changes—even on dirty repos, untracked files, or rework rounds.
+- **Tiered Subagent Research & Review**: Added size-tiered rules in `SKILL.md`—small tasks stay direct and fast, while broad discovery and medium/large `.patch` audits are isolated in read-only subagents.
+- **Multi-Unit Context Hygiene**: Established contract-over-pseudocode specs, wait-time discipline (no pre-reading or log polling), and one-unit-per-turn stopping rules while preserving the 7-file layout and 100% backward-compatible flags.
 
 ### v1.0 (2026-11-22) — Initial Release
+- Initial release establishing the 5-stage **Architect + Worker + Reviewer** delegation lifecycle (`SKILL.md`, `run-codex.ps1`, `run-codex.sh`, and 3 task templates), with per-task model/effort overrides, automatic `.git/info/exclude` hygiene, and `-ResumeLast` rework sessions.
+
+---
+
+## 更新记录
+
+### v1.2 (2026-12-12) — 默认 `gpt-6.3-astra`、验收后安全自动提交与代码精简
+- **默认模型与思考强度**：`run-codex.ps1` 与 `run-codex.sh` 默认模型调整为 `gpt-6.3-astra`、默认思考强度为 `medium`（同时补全 `persistent` 档位支持），不修改 `~/.codex/config.toml`，单次派发仍可随时覆盖。
+- **验收通过后安全自动提交**：Stage 5 验收通过后由主 Agent 自动仅 `git add` 本轮任务改动文件并执行本地 `git commit`（不自动 `git push`）；启动器在脏工作区下自动检测与原有未提交改动的重叠文件并输出 `[CODEX-WORKER] Overlap` 提示，存在重叠或预暂存无关文件时自动跳过提交并提醒用户，避免误提交。
+- **脚本与技能瘦身**：合并双端启动器重复样板并精简 `SKILL.md` 篇幅，在零功能削减下进一步降低维护与上下文开销。
+
+### v1.1 (2026-12-11) — 轻量上下文与自动净增量 Diff 升级
+- **静默日志分流**：`run-codex.ps1` 与 `run-codex.sh` 默认将 Codex 流式过程输出重定向至 `.codex-tasks/<id>.log`，仅返回精简状态回执（失败时自动附带最后 40 行日志），大幅降低主对话上下文污染；可选 `-StreamOutput` / `--stream-output` 恢复终端实时流输出。
+- **零提交工作区基线快照与净增量补丁**：派发前后通过临时 `GIT_INDEX_FILE` 自动快照工作树（不动 `HEAD`、暂存区与提交历史，跳过 >1 MB 未跟踪大文件，支持 Git worktree），自动输出仅包含本轮 Codex 净改动的 `.codex-tasks/<id>.patch` 与精简 `--stat`，彻底隔离脏工作区、未跟踪文件与多轮返工 diff。
+- **分层子代理调研与审查**：`SKILL.md` 新增按规模分层策略——小任务保持直读直审零负担，大范围探索与中大型 `.patch` 审计委托给只读子代理隔离上下文。
+- **多单元上下文纪律**：明确“契约优先于伪代码”“等待期禁预读/翻日志”“多单元逐一收口暂停”规范，保持原有 7 文件轻量化结构与 100% 调用参数向后兼容。
+
+### v1.0 (2026-11-22) — 初始版本
 - 初始版本：确立 **Architect + Worker + Reviewer** 5 阶段委托闭环（`SKILL.md`、`run-codex.ps1`、`run-codex.sh` 及 3 套任务模板），支持按任务动态指定模型与思考强度、自动 `.git/info/exclude` 排除与 `-ResumeLast` 返工续接。
