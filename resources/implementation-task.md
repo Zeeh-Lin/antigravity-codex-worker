@@ -1,3 +1,15 @@
+[TASK: {{TASK_ID}}] [ROUTE: ARCHITECT] [ATTEMPT: {{ATTEMPT}}] [EFFORT: {{EFFORT}}]
+Title: {{TITLE}}
+
+Start the final summary with the two lines above, copied exactly.
+
+## Verified Context Anchors
+- {{PATH}} → {{SYMBOL}} → {{ROLE}} → {{OPTIONAL_LINES}}
+
+Start here. Expand narrowly if stale or incomplete and explain why.
+Allowed edits: {{ALLOWED_PATHS}}. Forbidden: {{FORBIDDEN_PATHS}}.
+Stop and report scope conflicts. Preserve user edits. Never stage, commit, push, discard work or edit .codex-tasks/.
+
 # Implementation Task Specification: {{TASK_ID}}
 
 ## 1. Objective
@@ -9,7 +21,7 @@
 - **Read-Only Reference Files** (inspect for types/conventions, do NOT modify):
   - `path/to/reference_file`
 - **Strict Constraints (Forbidden Actions)**:
-  - Do NOT modify files outside the allowed scope above unless strictly required for compilation (if so, document why in your summary).
+  - Stay within scope even if compilation requires an additional file. Report that blocker.
   - Do NOT run `git commit`, `git push`, `git reset --hard`, or `git checkout --`. Leave all edits unstaged in the working tree for architectural review.
   - Do NOT touch `.codex-tasks/`.
 
@@ -26,7 +38,12 @@ Run the following command(s) inside the workspace before finishing and fix any e
 ```
 
 ## 5. Required Final Summary Format
+After the header include the following.
 In your final response message, provide a concise structured report with:
 1. **Changed Files**: List of every created/modified file and a 1-line summary of each change.
 2. **Verification Output**: Exact command(s) run and pass/fail status.
 3. **Deviations / Risks**: Any assumptions made or edge cases requiring the architect's attention.
+
+End with both lines. Choose one dissent form.
+Extra Context Explored: <paths and reasons or None>
+[DISSENT: YES] <one material objection> or [DISSENT: NO]
