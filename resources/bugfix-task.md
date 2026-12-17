@@ -1,3 +1,15 @@
+[TASK: {{TASK_ID}}] [ROUTE: ARCHITECT] [ATTEMPT: {{ATTEMPT}}] [EFFORT: {{EFFORT}}]
+Title: {{TITLE}}
+
+Start the final summary with the two lines above, copied exactly.
+
+## Verified Context Anchors
+- {{PATH}} → {{SYMBOL}} → {{ROLE}} → {{OPTIONAL_LINES}}
+
+Start here. Expand narrowly if stale or incomplete and explain why.
+Allowed edits: {{ALLOWED_PATHS}}. Forbidden: {{FORBIDDEN_PATHS}}.
+Stop and report scope conflicts. Preserve user edits. Never stage, commit, push, discard work or edit .codex-tasks/.
+
 # Bugfix Task Specification: {{TASK_ID}}
 
 ## 1. Symptom & Reproduction
@@ -28,6 +40,11 @@ Run and ensure all pass:
 ```
 
 ## 5. Required Final Summary Format
+After the header include the following.
 1. **Confirmed Root Cause**: File, line, and mechanism of the defect.
 2. **Fix & Regression Test**: Summary of code changes and test added.
 3. **Verification Results**: Output summary of test runs.
+
+End with both lines. Choose one dissent form.
+Extra Context Explored: <paths and reasons or None>
+[DISSENT: YES] <one material objection> or [DISSENT: NO]

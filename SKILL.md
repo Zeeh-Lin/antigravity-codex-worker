@@ -1,74 +1,53 @@
 ---
 name: codex-worker
 description: >-
-  Orchestrate local OpenAI Codex CLI (`codex exec`) as a sandboxed coding worker while you act as Architect and Code Reviewer.
-  Activate this skill whenever the user asks to design a plan/spec and delegate coding, refactoring, bug fixing, or secondary codebase research to Codex CLI / GPT CLI (e.g., "让 Codex 写代码", "设计方案派发给 Codex/GPT", "用架构师+Codex 模式", "delegate implementation to Codex").
+  Route engineering work through Antigravity (agy) and Codex CLI. Use for every engineering task when collaboration is enabled, including local edits, investigation, implementation, bug fixes and architecture or patch reviews. Also trigger on explicit delegation or peer review (让 Codex 写代码, 协作模式, 独立审阅, 找盲区). Skip general knowledge Q&A.
 ---
 
-# Codex Worker Orchestration & Review Skill
+# Codex Worker
 
-Operate strictly in an **Architect + Worker + Reviewer** split:
-- **You (Antigravity)**: Chief Architect, Spec Writer, and Quality Gatekeeper.
-- **Codex CLI (`codex exec`)**: Sandboxed Implementation / Research Worker.
-- **Hard Boundary**: Never directly edit project source files with `edit_file` / `write_file`. Author only task files under `<workspace>/.codex-tasks/` (plus Git baseline init or Stage 5 post-review commit).
+agy owns user interaction, routing, acceptance and the final report. Apply Stage 0 again for each new delivery goal. Load only the selected instructions. Never route by usage or remaining quota.
 
-## Context-Budget Guardrails
-1. **Isolate heavy I/O**: Offload broad exploration (> 3 files), heavy probing scripts, and medium/large diff audits to `research` subagents or Codex `-Sandbox read-only`; keep raw dumps out of the main window.
-2. **Contracts over pseudocode**: Specify goals, file boundaries, interfaces, invariants, edge cases, and verification commands — not full pre-written code in Markdown.
-3. **No speculative work while waiting**: Once Codex is spawned, stop calling tools until it finishes; never pre-read later units or tail raw logs during the wait.
-4. **One unit per turn**: For multi-unit plans, finish and report **one unit**, then pause for the user before starting the next.
+## Stage 0: TRIAGE & ROUTE
 
----
+Before reading business source, use the request and existing context in this order.
 
-## Pre-Flight Check: Git Baseline
-1. Run `git rev-parse --is-inside-work-tree` (sandboxed).
-2. **Git repo**: Run `git status --short` and record any pre-existing dirty/staged/untracked paths (used for safe Stage 5 commit). Dirty trees are safe: the launcher auto-excludes `.codex-tasks/`, snapshots the pre-run tree without touching `HEAD` or staging, outputs a net-delta `.patch`, and warns on dirty-file `Overlap`. If the repo has zero commits (`git rev-parse --verify HEAD` fails), ask/create an initial commit first.
-3. **Non-Git dir**: Ask whether to run `git init -b main && git add . && git commit -m "chore: initial baseline"` (**recommended**), or pass `-SkipGitCheck` / `--skip-git-check`.
+1. Honor explicit executor, read-only, scope, approval and no-commit constraints throughout. Never select LOCAL when Codex was requested. Resolve incompatible constraints before acting.
+2. Decide whether to add one optional [PEER_REVIEW](references/peer-review.md) before or after execution. Use Independent for design forks or persistent unexplained failures, Adversarial for a proposed design or critical pre-merge patch. Honor explicit requests. Review alone can end the task. Only continue to implementation if authorized.
+3. For factual repository questions, use RESEARCH with [research-task](resources/research-task.md), a fresh read-only session and cited evidence. Verify key claims and report gaps. Stop without edits. A read-only request never enters a write mode.
+4. **Risk veto → ARCHITECT**, regardless of size or prior context. Includes auth, secrets, security boundaries, concurrency, locks, atomics, lifetime, migrations, persistence, irreversible effects, cross-module public contracts, protocol semantics, critical algorithms, numerical correctness, complex state machines, material ambiguity, or expensive failure without credible verification.
+5. **LOCAL** only for low-risk, tiny work with known goal and location where direct editing and verification are clearly cheaper. One or two files and under 20 added plus deleted lines are hints. Context alone never qualifies. agy may edit, inspect the diff, verify and handle commits per user instructions. Protect existing edits. Reclassify before proceeding if risk emerges.
+6. **[DIRECT](references/direct.md)** for clear, bounded low-risk work a worker can explore and implement independently with cheap credible acceptance and no architecture decision. Before dispatch allow only `git status --short` and up to two path lookups, no business source. Otherwise use **[ARCHITECT](references/architect.md)**.
 
----
+## Task identity and boundaries
 
-## 5-Stage Delegation Lifecycle
+Generate one timestamp plus four random hex digits per goal. Announce each step with the following header, title and one short engineering reason. Replace placeholders. Start attempt at 1 and increment for each new dispatch or local step, including review, research, retry and escalation. Preserve the root ID.
 
-### Stage 1: DEFINE (Lean Research & Architecture)
-- **≤ 3 known files**: Read targeted sections directly.
-- **Broad / unfamiliar scope (> 3 files or cross-module)**: Delegate discovery to a `research` subagent (or Codex `-Sandbox read-only` via [research-task.md](./resources/research-task.md)) asking for a compact brief (paths, symbols/signatures with line numbers, call sites, test constraints, risks), then spot-check decision-critical lines.
-- **Exploratory probing**: Offload to a read-only worker or a short standalone script printing aggregated metrics rather than multi-turn inline shell experiments.
-- Resolve architectural ambiguity upfront; clarify unclear requirements with the user first.
+```text
+[TASK: YYYYMMDD-HHMMSS-<4hex>] [ROUTE: <mode>] [ATTEMPT: <n>] [EFFORT: <level>]
+Title: <short task name>
+```
 
-### Stage 2: COMPOSE (Concise Spec)
-Pick a template from `./resources/` ([implementation-task.md](./resources/implementation-task.md), [bugfix-task.md](./resources/bugfix-task.md), [research-task.md](./resources/research-task.md)) and write a concise, contract-driven spec to `<workspace>/.codex-tasks/<task-id>-spec.md`. Always forbid Codex from running `git commit`, `git push`, `git reset --hard`, or `git checkout --`.
+Use none for LOCAL, low for routine DIRECT, medium for debugging or research, medium/high for peer review, medium/high/xhigh for architecture. Match the actual CLI effort.
 
-### Stage 3: SPAWN (Silent-Log Dispatch & Auto Delta)
-Resolve `<skill-dir>` (directory of this `SKILL.md`) and `<workspace-abs-path>` to literal paths (no shell variables) and invoke:
-- **Windows (`pwsh`)**: [run-codex.ps1](./scripts/run-codex.ps1)
-- **macOS / Linux (`bash`)**: [run-codex.sh](./scripts/run-codex.sh)
+- During DIRECT and ARCHITECT only Codex edits business files. agy may write task artifacts, verify and perform gated commits. Read [acceptance](references/acceptance.md) **before the first write dispatch** and again at verdict. Keep the initial baseline across attempts.
+- For RESEARCH and PEER_REVIEW both parties are read-only on project files. Always pass `read-only` explicitly. Never let workers stage, commit, push, discard user changes or edit task artifacts.
+- Put filled specs and distinct outputs under `<workspace>/.codex-tasks/<id>-<n>-{spec,summary}.md`. Keep the first two lines identical in spec and worker summary. Use absolute paths. Write workers use `workspace-write`. Keep raw logs out of chat.
+
+```bash
+bash "<skill>/scripts/run-codex.sh" --work-dir "<workspace>" --spec-file "<spec>" --summary-file "<summary>" --sandbox "<sandbox>" --reasoning-effort "<level>"
+```
 
 ```powershell
-# Windows — Implementation / Bugfix (use -Sandbox read-only for audits):
-pwsh -NoProfile -ExecutionPolicy Bypass -File "<skill-dir>/scripts/run-codex.ps1" -WorkDir "<workspace-abs-path>" -SpecFile "<workspace-abs-path>/.codex-tasks/<task-id>-spec.md" -SummaryFile "<workspace-abs-path>/.codex-tasks/<task-id>-summary.md" -Sandbox workspace-write
-```
-```bash
-# macOS / Linux:
-bash "<skill-dir>/scripts/run-codex.sh" --work-dir "<workspace-abs-path>" --spec-file "<workspace-abs-path>/.codex-tasks/<task-id>-spec.md" --summary-file "<workspace-abs-path>/.codex-tasks/<task-id>-summary.md" --sandbox workspace-write
+pwsh -NoProfile -File "<skill>/scripts/run-codex.ps1" -WorkDir "<workspace>" -SpecFile "<spec>" -SummaryFile "<summary>" -Sandbox "<sandbox>" -ReasoningEffort "<level>"
 ```
 
-- **Execution**: Set `WaitMsBeforeAsync: 10000` (and `BypassSandbox: true` if your tool schema exposes it, ONLY on this dispatch call). Once backgrounded, stop calling tools and wait.
-- **Launcher defaults**: Offloads streaming logs to `.codex-tasks/<task-id>.log`, returns a compact receipt with net-delta `--stat` + `.codex-tasks/<task-id>.patch` (and last 40 log lines on error).
-- **Optional flags** (`--kebab-case` in `.sh`):
-  - `-Model` (default `gpt-6.3-astra`), `-ReasoningEffort` (default `medium`; supports `minimal|low|medium|high|xhigh|max|ultra|persistent`; pass `""` to fall back to `~/.codex/config.toml`).
-  - `-ResumeLast` (Stage 5 rework; emits rework-only `.patch`), `-SkipGitCheck`, `-Image`, `-LogFile`, `-DiffFile`, `-StreamOutput`.
+Wait for completion. Match the receipt, session UUID, exit code and summary to this attempt. Bind rework to the original coding session via `--resume-session <uuid>` or `-ResumeSession <uuid>`. Never guess from the latest session. If unavailable, start fresh with verified context and cumulative changes. Stop on a mismatched session and inspect residuals.
 
-### Stage 4: REVIEW (Tiered Independent Acceptance)
-Never trust Codex's summary alone (run in Standard Sandbox Mode):
-1. Read `<task-id>-summary.md` and check the launcher's net-delta `--stat`.
-2. **Inspect `<task-id>.patch`** (tiered by size):
-   - **Small (≤ 3 files & ≤ ~200 changed lines)**: Read `.patch` directly with `read_file`.
-   - **Medium / Large**: Do **NOT** load the full patch or large new files into the main context. Dispatch a `research` subagent (or module-scoped parallel subagents) with `<task-id>-spec.md` and `<task-id>.patch` to audit spec compliance, file boundaries, error handling, types, security, and edge cases, returning **only** pass/fail + concise defect list (`file:line`, severity, deviation). Spot-check flagged lines directly.
-3. **Independent Verification**: Run tests/typecheck/linter yourself (prefer concise/quiet flags like `-q`).
+## Close the root task
 
-### Stage 5: VERDICT (Rework or Safe Auto-Commit)
-- **If Review Fails**: Write concrete `file:line` feedback to `<workspace>/.codex-tasks/<task-id>-rework-1.md`, re-run with `-ResumeLast` (summary: `<task-id>-rework-1-summary.md`), and repeat Stage 4 (max **2** auto-rework rounds before escalating).
-- **If Review Passes**:
-  1. **Scoped Auto-Commit** (write tasks in a Git repo, unless user opted out): Collect all files touched by Codex across initial + rework runs. Verify `git diff --cached --name-only` is empty **and** no task file overlaps with Pre-Flight dirty/untracked files (or launcher `Overlap` warning). If safe and changes exist, run `git add -- <task-files>` and `git commit -m "<conventional message>"` (**never** `git push`). If overlap or pre-staged files exist, skip auto-commit and list the conflicting paths.
-  2. **Concise Report**: Design summary, changed files, independent review/test results, and commit hash (or reason commit was skipped).
-  3. **Multi-Unit Stop**: Pause after delivering the current unit (optionally writing `.codex-tasks/<task-id>-handoff.md`) before starting the next unit.
+Report evidence, limitations and commit hash or skip reason. Count actual implementation retries and route escalations separately. Record optional peer review in its own header. Use the execution route (peer alone if review-only), appending `>ARCHITECT` on escalation. Include failed or abandoned goals. End once with a filled line.
+
+```text
+[RESULT] task=<id> route=<initial>[><final>] outcome=PASS|FAIL retries=<n> escalations=<n> verify=PASS|FAIL|SKIPPED commit=YES|SKIPPED
+```

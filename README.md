@@ -1,46 +1,6 @@
 # antigravity-codex-worker
 
-**Use Gemini / Claude Opus in Google Antigravity as your Chief Architect & Code Reviewer, while delegating sandboxed implementation to your local OpenAI Codex CLI (`codex exec`) — lightweight, context-efficient, and zero MCP bridges or third-party middleware required.**
-
-**无需任何第三方桥接插件或 MCP Server：在 Google Antigravity 中用 Gemini / Claude Opus 担任架构师与代码审查员，通过轻量化文件契约指挥本地 OpenAI Codex CLI 在沙盒中写代码，并自动完成低噪音增量验收闭环。**
-
----
-
-## English Guide
-
-### Why This Skill?
-Different frontier models excel at different stages of software engineering, and large tasks easily overflow the orchestrator's context window if raw codebases, streaming CLI logs, and full diffs pile up in the main thread. `antigravity-codex-worker` establishes a clean, context-lean **Architect + Worker + Reviewer** separation inside Antigravity using only native Agent Skills and `codex exec` headless mode:
-
-1. **DEFINE** — Antigravity scopes exploration to task size (delegating broad codebase discovery to read-only subagents or `codex --sandbox read-only`) and resolves architectural contracts upfront.
-2. **COMPOSE** — Antigravity writes a concise, contract-driven specification (`.codex-tasks/<id>-spec.md`) using strict scope templates.
-3. **SPAWN** — `run-codex.ps1` (Windows) or `run-codex.sh` (macOS/Linux) captures a zero-commit pre-run workspace tree snapshot, pipes the spec via UTF-8 `stdin` into `codex exec --sandbox workspace-write`, offloads streaming logs to `.codex-tasks/<id>.log`, captures Codex's report via `--output-last-message`, and automatically emits a net-delta `.codex-tasks/<id>.patch` + compact `--stat`.
-4. **REVIEW** — Antigravity runs tiered independent acceptance: reading small diffs directly, delegating medium/large `.patch` audits to isolated read-only subagents, and running local test/build suites independently.
-5. **VERDICT** — Approves changes with a safe, task-scoped local `git commit` (pausing cleanly between multi-unit milestones; skips commit and warns if task files overlap with pre-existing uncommitted edits) or triggers up to 2 targeted rework rounds via `codex exec resume --last` (each with its own rework-only `.patch`).
-
-```text
-Antigravity (Architect / Reviewer)      Workspace (.codex-tasks/)           OpenAI Codex CLI
-──────────────────────────────────      ─────────────────────────           ────────────────
-1. Lean Research (subagent if broad)
-   + Contract Spec Design        ────>  001-feature-spec.md
-2. Invoke run-codex.ps1/.sh      ────   UTF-8 stdin pipe   ──────────────>  codex exec (workspace-write)
-   ├─ Zero-commit pre-run tree                                                ├─ Edits files in workspace
-   ├─ Offload stdout/stderr      ────>  001-feature.log                       └─ Writes structured summary
-   ├─ Capture final report       <───   001-feature-summary.md <── (-o) ──
-   └─ Emit net delta patch       ────>  001-feature.patch (+ compact --stat)
-3. Tiered Independent Review Gate:
-   ├─ Read summary + delta stat
-   ├─ Small diff: read .patch | Large diff: delegate .patch audit to read-only subagent
-   ├─ Run tests / typecheck / linter independently
-   └─ Pass -> Scoped git commit & pause per unit | Fail -> `codex exec resume --last` rework
-```
-
-### Key Features
-- **Zero Middleware & Drop-In Lightweight**: Pure `SKILL.md` + 2 native launcher scripts (`run-codex.ps1` / `run-codex.sh`) over official `codex exec` — no daemons, MCP servers, or extra CLI tools.
-- **Silent Log Offloading**: Streams verbose Codex output to `.codex-tasks/<id>.log` by default (printing only a compact status receipt, or tailing the last 40 lines on error) so background task completions never flood the main context. Pass `-StreamOutput` / `--stream-output` when live console streaming is desired.
-- **Zero-Commit Net Delta Patch**: Uses a temporary Git index (`GIT_INDEX_FILE` + `git write-tree`, never touching `HEAD`, staging area, or commits) to isolate **only** Codex's changes from each run into `.codex-tasks/<id>.patch` — even on dirty working trees, untracked source files, rework rounds, or multi-unit workflows.
-- **Context-Lean Subagent Research & Tiered Diff Review**: Keeps the architect's context window clean by isolating broad codebase discovery and large diff audits in read-only subagents, and enforces a one-unit-per-turn stopping rule for multi-phase projects.
-- **Per-Task Model & Thinking Effort Control**: Defaults to `gpt-6.3-astra` with `medium` reasoning effort, and supports per-task overrides via `-Model` and `-ReasoningEffort` (`minimal` | `low` | `medium` | `high` | `xhigh` | `max` | `ultra` | `persistent`) without mutating `~/.codex/config.toml`.
-- **Clean Git Hygiene & Safe Post-Review Auto-Commit**: Automatically registers `.codex-tasks/` in local `.git/info/exclude` (supporting standard repos and Git worktrees), keeps Codex forbidden from committing during execution, and performs a task-scoped local `git commit` only after Stage 4 review passes (automatically pausing if any modified file overlaps with pre-existing dirty/staged edits; never auto-pushes).
+Antigravity (agy) is the front end. It can answer repository questions, edit small changes locally or delegate implementation to Codex. One optional independent review can precede or follow execution. [SKILL.md](SKILL.md) is the routing entry point.
 
 ### Prerequisites
 - [Google Antigravity](https://antigravity.google/) IDE / CLI
@@ -52,71 +12,78 @@ Antigravity (Architect / Reviewer)      Workspace (.codex-tasks/)           Open
 #### Option A: Global Install (Recommended — available in all projects)
 ```powershell
 # Windows (PowerShell)
-git clone https://github.com/lbc9168/antigravity-codex-worker.git "$HOME\.gemini\config\skills\codex-worker"
+git clone https://github.com/Zeeh-Lin/antigravity-codex-worker.git "$HOME\.gemini\config\skills\codex-worker"
 ```
 ```bash
 # macOS / Linux
-git clone https://github.com/lbc9168/antigravity-codex-worker.git ~/.gemini/config/skills/codex-worker
+git clone https://github.com/Zeeh-Lin/antigravity-codex-worker.git ~/.gemini/config/skills/codex-worker
 chmod +x ~/.gemini/config/skills/codex-worker/scripts/run-codex.sh
 ```
 
 #### Option B: Workspace-Only Install
 ```bash
-git clone https://github.com/lbc9168/antigravity-codex-worker.git .agents/skills/codex-worker
+git clone https://github.com/Zeeh-Lin/antigravity-codex-worker.git .agents/skills/codex-worker
 ```
 
-### Usage Examples
-Start a new conversation in Antigravity and prompt naturally:
-- *"Use `codex-worker`: design the pagination refactor for `src/api/users.ts`, confirm the plan with me, delegate coding to Codex, and review the diff + unit tests."*
-- *"Use `codex-worker` to fix this bug; dispatch to Codex with `low` reasoning effort since the fix is straightforward."*
-- *"Design the concurrency scheduler and dispatch to Codex with `xhigh` reasoning effort."*
 
----
+## Route by engineering risk
 
-## 中文说明
+Enable collaboration for the project or explicitly invoke `codex-worker`. General knowledge questions stay outside the workflow. Honor user constraints first. Choose review separately, then classify factual requests before evaluating write risk. No usage quotas enter the decision.
 
-### 核心设计思路
-利用 Antigravity 原生 Skill 机制，将 **顶层架构设计/验收（Gemini / Claude Opus）** 与 **底层代码施工（OpenAI Codex CLI）** 解耦，并在不引入任何中间件的前提下保持主对话上下文轻量高效：
+| Mode | When | Owner and acceptance |
+| --- | --- | --- |
+| [RESEARCH](resources/research-task.md) | Trace actual code or answer factual questions | Read-only Codex returns citations |
+| [ARCHITECT](references/architect.md) | High-risk writes, significant ambiguity or fallback | agy defines contracts, Codex implements, agy reviews and tests. Up to two reworks |
+| LOCAL | Small, known, low-risk edits cheaper to do locally | agy edits and verifies |
+| [DIRECT](references/direct.md) | Bounded low-risk implementation with cheap verification | Codex explores, agy checks key changes and independently verifies. One rework |
+| [PEER_REVIEW](references/peer-review.md) | Optional before, after or alone | One fresh read-only session. Independent hides the initial answer. Adversarial tests a proposal |
 
-1. **文件契约交接（防转义与乱码）**：主模型将精简的架构契约、文件边界、禁止事项（严禁自动 `git commit`）写入 `.codex-tasks/<id>-spec.md`，脚本通过 UTF-8 无 BOM 标准输入流喂给 `codex exec`，彻底规避 Windows/Shell 长文本参数截断与中文乱码问题。
-2. **静默日志分流（防止主上下文被过程输出淹没）**：脚本默认将 Codex 实时流式输出静默写入 `.codex-tasks/<id>.log`，仅向主对话返回几行结构化回执（状态、耗时、Summary/Log/Patch 路径与精简 `--stat`；仅失败时附带最后 40 行错误日志）。如需实时看终端流输出，可加 `-StreamOutput` / `--stream-output`。
-3. **零提交增量快照（脏工作区与多单元同样精准隔离 Diff）**：在派发前后通过临时 Git 索引（不改 `HEAD`、不动暂存区、不产生提交）快照工作树，自动生成仅包含**本轮 Codex 净改动**的 `.codex-tasks/<id>.patch`。即便仓库原本有未提交改动、未跟踪源码或处于多轮返工，审查视图依然干净精准。
-4. **分层隔离调研与分级审查**：小任务直接速读直审，保持零心智负担；中大型多文件任务自动通过只读子代理（`research` / `codex --sandbox read-only`）隔离重型代码探索与全量 `.patch` 逐行审计，并遵循“每单元独立验收后收口暂停”的纪律，避免大工程冲爆主上下文窗口。
-5. **默认与按需指定模型及思考强度**：默认采用 `gpt-6.3-astra` 与 `medium` 思考强度，也可每次派发单独通过 `-Model` 与 `-ReasoningEffort`（`minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `ultra` / `persistent`）覆盖，不影响 `~/.codex/config.toml` 配置。
-6. **验收通过后安全自动提交**：Codex 执行期间仍严禁提交，确保返工不产生脏历史；待 Stage 4 独立审查与测试全部通过后，由主 Agent 仅针对本轮改动文件执行本地 `git commit`（若与原有未提交/已暂存文件重叠则自动跳过并提醒，且绝不自动 `git push`）。
+## 中文使用说明
 
-### 快速安装（全局生效）
-```powershell
-# Windows (PowerShell)
-git clone https://github.com/lbc9168/antigravity-codex-worker.git "$HOME\.gemini\config\skills\codex-worker"
-```
-```bash
-# macOS / Linux
-git clone https://github.com/lbc9168/antigravity-codex-worker.git ~/.gemini/config/skills/codex-worker
-chmod +x ~/.gemini/config/skills/codex-worker/scripts/run-codex.sh
-```
+全局安装或项目安装任选上方一种。在 agy 中明确启用协作模式，观察首次路由声明。技能触发取决于宿主。未出现声明时可直接点名 `codex-worker`。只读请求不会自动进入写入流程。
 
-### 日常对话示例
-新开一个 Antigravity 对话即可触发：
-- *“用 `codex-worker` 模式：先帮我设计鉴权中间件的方案，确认后交给 Codex 实现，改完你来审 diff 并跑测试验收。”*
-- *“这个小改动方案写简明一点，让 Codex 用 `low` 思考强度去改就行，省点额度。”*
-- *“这块并发逻辑比较复杂，派发给 Codex 时把思考强度开到 `xhigh`。”*
+| 请求示例 | 期望行为 |
+| --- | --- |
+| 只查清这个函数的调用链，给出源码位置 | RESEARCH |
+| 把 README 里指定的两处拼写改掉 | LOCAL |
+| 让 Codex 给解析器补边界测试，运行指定测试 | DIRECT |
+| 修改一行锁释放顺序 | ARCHITECT，风险优先于行数 |
+| 两边独立分析同一个性能异常，先别改代码 | PEER_REVIEW Independent |
+| 合入前检查现有 Patch 的边界反例 | PEER_REVIEW Adversarial |
 
----
+DIRECT 派单前最多看一次短状态、定位两次路径。发现范围、设计或验证条件不成立，Worker 在改码前报告 `STATUS: NEEDS_ARCHITECT`。升级沿用原任务、基线和补丁。环境故障单独记录。
 
-## Repository Structure
+## Launcher reference / 启动脚本
+
+See [the launch examples](SKILL.md#task-identity-and-boundaries). Pass the explicit sandbox. Defaults remain `workspace-write`, `gpt-6.3-astra` and `medium`. Both launchers retain model, reasoning effort, image, skip-Git-check, log file, diff file and streaming options. Existing specs without a header still run.
+
+- [Bash](scripts/run-codex.sh) adds `--resume-session <uuid>`. [PowerShell](scripts/run-codex.ps1) adds `-ResumeSession <uuid>`. Use the original coding UUID. Legacy `--resume-last` / `-ResumeLast` remains mutually exclusive with explicit binding.
+- Codex `--json` provides the `thread.started` event. Logs and streamed output now contain JSONL and CLI diagnostics. A missing event yields `Session: UNKNOWN`. Never substitute a guessed UUID. Keep a separate summary path per attempt. The reported seconds cover the worker process only.
+- `Worker: OK` or `FAIL(code)` reports process exit. After failure inspect `Residual` paths and the patch. An incomplete scan falls back to current status, which can include earlier edits.
+- `Delta: OK` describes a completed Git snapshot comparison. `UNKNOWN` covers non-Git workspaces, errors and omitted untracked files over 1 MiB. Read-only dispatch skips snapshots and reports `SKIPPED(read-only)`. The launcher can still create task outputs and update `.git/info/exclude`.
+- `AutoCommitEligible: YES` is a per-attempt precheck. The launcher never commits. The controller applies the [eight gates](references/acceptance.md) across all attempts. Snapshots cannot identify concurrent writers. A later overlap may be prior task work. Verify ownership against the original baseline. If uncertain, preserve edits and skip the commit.
+
+每轮用独立的 `<id>-<n>-summary.md`，对应日志与补丁为 `<id>-<n>.log`、`<id>-<n>.patch`。验收与提交分别输出 Task、Verification、AutoCommit。无法确认来源的并发改动、原有暂存、初始脏文件重叠或差异不完整都会阻止自动提交。脚本不会自动推送。
+
+## AgentsView / 复盘
+
 ```text
-codex-worker/
-├── SKILL.md                        # Orchestration, context-hygiene & 5-stage review protocol
-├── scripts/
-│   ├── run-codex.ps1               # Windows PowerShell launcher (silent log + net delta patch)
-│   └── run-codex.sh                # macOS / Linux Bash launcher (silent log + net delta patch)
-├── resources/
-│   ├── implementation-task.md      # Feature & refactoring spec template
-│   ├── bugfix-task.md              # Root-cause & surgical bugfix template
-│   └── research-task.md            # Read-only audit & exploration template
-└── LICENSE                         # MIT License
+[TASK: 20261217-143205-a7f2] [ROUTE: DIRECT] [ATTEMPT: 1] [EFFORT: low]
+Title: Correct parser boundary handling
+Extra Context Explored: parser.py — check delimiter handling
+[DISSENT: NO]
+[RESULT] task=20261217-143205-a7f2 route=DIRECT>ARCHITECT outcome=PASS retries=0 escalations=1 verify=PASS commit=SKIPPED
 ```
+
+先检索裸 ID 串起两端会话。按 `[RESULT]` 去重计交付目标，按 `[ROUTE: DIRECT]` 抽查派单，按 `[DISSENT: YES]` 找异议。排除模板、引用和重复回执，核对实际摘要。`Extra Context Explored` 在 DIRECT 可能是必要探索，在 ARCHITECT 可能提示锚点遗漏。先确认本机两端均已索引，缺失字段记 N/A。
+
+1. 连续记录十个真实目标，含失败、升级和放弃，单标实验性审阅。人工表每个根 ID 一行，记录首末路由、端到端墙钟时间、人工纠偏次数、首验结果、返工、升级、重复阅读、有效发现及合入后返修。分别记 agy 与 Codex 的输入、输出和缓存消耗。
+2. 另选三例，保持初始版本、需求与验收一致，使用独立上下文及独立 worktree。局部 Bug 比 LOCAL 和 DIRECT，中等功能比 DIRECT 和 ARCHITECT，根因或架构分析比同模型新窗口与异构 Independent。给对照组单独 ID 并关联原目标，不混入连续样本。
+3. PEER_REVIEW 和 ARCHITECT 分别计算“发现至少一个经证实新问题的审查数 / 完成独立审查数”。分母为零记 N/A。另记严重度、方案改变、独立收敛和排除错路。按组件调整，样本不足时保留判断。
+
+## Artifact hygiene / 任务文件
+
+Keep `.codex-tasks/` private. Specs, JSONL, patches and summaries may contain source, paths and command output. Omit credentials and redact sensitive evidence before dispatch or sharing. Git exclusion does not protect previously tracked files or remove indexed history. After review, archive only needed artifacts privately, check for active sessions, then delete only completed ID prefixes. Review AgentsView retention separately.
 
 ## Credits
 Delegation lifecycle inspired by [khanhbkqt/spawn-agent](https://github.com/khanhbkqt/spawn-agent), redesigned natively for Google Antigravity + modern `codex exec` workflows.
