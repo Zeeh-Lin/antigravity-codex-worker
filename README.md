@@ -55,7 +55,7 @@ DIRECT 派单前最多看一次短状态、定位两次路径。发现范围、�
 
 ## Launcher reference / 启动脚本
 
-See [the launch examples](SKILL.md#task-identity-and-boundaries). Pass the explicit sandbox. Defaults remain `workspace-write`, `gpt-6.3-astra` and `medium`. Both launchers retain model, reasoning effort, image, skip-Git-check, log file, diff file and streaming options. Existing specs without a header still run.
+See [the launch examples](SKILL.md#task-identity-and-boundaries). Pass the explicit sandbox. Defaults are `workspace-write` and `gpt-6.3-astra`. Only a first-line `[ROUTE: PEER_REVIEW]` task header selects `medium`. All other calls, including legacy specs, default to `low`. Explicit CLI overrides take precedence. Both launchers retain model, reasoning effort, image, skip-Git-check, log file, diff file and streaming options. Existing specs without a header still run.
 
 - [Bash](scripts/run-codex.sh) adds `--resume-session <uuid>`. [PowerShell](scripts/run-codex.ps1) adds `-ResumeSession <uuid>`. Use the original coding UUID. Legacy `--resume-last` / `-ResumeLast` remains mutually exclusive with explicit binding.
 - Codex `--json` provides the `thread.started` event. Logs and streamed output now contain JSONL and CLI diagnostics. A missing event yields `Session: UNKNOWN`. Never substitute a guessed UUID. Keep a separate summary path per attempt. The reported seconds cover the worker process only.

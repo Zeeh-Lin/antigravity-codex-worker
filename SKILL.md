@@ -28,7 +28,7 @@ Generate one timestamp plus four random hex digits per goal. Announce each step 
 Title: <short task name>
 ```
 
-Use none for LOCAL, low for routine DIRECT, medium for debugging or research, medium/high for peer review, medium/high/xhigh for architecture. Match the actual CLI effort.
+Default to `gpt-6.3-astra` for every Codex call. Use `medium` only for PEER_REVIEW (both modes). Use `low` for DIRECT, RESEARCH and ARCHITECT, including debugging, retries and escalations. LOCAL uses `none` and never invokes Codex. Match the header to the actual effort.
 
 - During DIRECT and ARCHITECT only Codex edits business files. agy may write task artifacts, verify and perform gated commits. Read [acceptance](references/acceptance.md) **before the first write dispatch** and again at verdict. Keep the initial baseline across attempts.
 - For RESEARCH and PEER_REVIEW both parties are read-only on project files. Always pass `read-only` explicitly. Never let workers stage, commit, push, discard user changes or edit task artifacts.

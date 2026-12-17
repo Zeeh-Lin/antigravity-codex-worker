@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SPEC_FILE=""; SUMMARY_FILE=""; WORK_DIR="$(pwd)"; SANDBOX="workspace-write"
-MODEL="gpt-6.3-astra"; REASONING_EFFORT="medium"
+MODEL="gpt-6.3-astra"; REASONING_EFFORT="low"; EFFORT_SET=0
 RESUME_SESSION=""; RESUME_LAST=0; SKIP_GIT_CHECK=0; IMAGES=(); LOG_FILE=""; DIFF_FILE=""; STREAM_OUTPUT=0
 
 while [[ $# -gt 0 ]]; do
@@ -12,7 +12,7 @@ while [[ $# -gt 0 ]]; do
     --work-dir)         WORK_DIR="$2"; shift 2 ;;
     --sandbox)          SANDBOX="$2"; shift 2 ;;
     --model)            MODEL="$2"; shift 2 ;;
-    --reasoning-effort) REASONING_EFFORT="$2"; shift 2 ;;
+    --reasoning-effort) REASONING_EFFORT="$2"; EFFORT_SET=1; shift 2 ;;
     --resume-session)   RESUME_SESSION="${2:?missing session ID}"; shift 2 ;;
     --resume-last)      RESUME_LAST=1; shift ;;
     --skip-git-check)   SKIP_GIT_CHECK=1; shift ;;
@@ -104,6 +104,12 @@ CODEX_BIN="$(resolve_codex_bin || true)"
 
 [[ -d "$WORK_DIR" ]]  || { echo "[CODEX-WORKER] WorkDir not found: $WORK_DIR" >&2; exit 2; }
 [[ -s "$SPEC_FILE" ]] || { echo "[CODEX-WORKER] SpecFile missing or empty: $SPEC_FILE" >&2; exit 2; }
+
+header="$(head -n 1 "$SPEC_FILE" | tr -d '\r')"
+header="${header#$'\xef\xbb\xbf'}"
+if [[ "$EFFORT_SET" == 0 && "$header" =~ ^\[TASK:\ [a-zA-Z0-9_-]+\]\ \[ROUTE:\ PEER_REVIEW\] ]]; then
+  REASONING_EFFORT="medium"
+fi
 
 for var in SPEC_FILE SUMMARY_FILE LOG_FILE DIFF_FILE WORK_DIR; do
   if [[ -n "${!var}" && "${!var}" != /* ]]; then printf -v "$var" '%s/%s' "$PWD" "${!var}"; fi
@@ -210,8 +216,6 @@ fi
 session="$(sed -nE 's/^\{"type":"thread\.started","thread_id":"([^"]+)".*/\1/p' "$LOG_FILE" | sed -n '1p')" || block log-failed
 [[ "$session" =~ ^$uuid$ ]] || session=UNKNOWN
 if [[ -n "$RESUME_SESSION" && "$session" != "$RESUME_SESSION" ]]; then block session-mismatch; fi
-header="$(head -n 1 "$SPEC_FILE" | tr -d '\r')"
-header="${header#$'\xef\xbb\xbf'}"
 if [[ "$header" =~ ^\[TASK:\ [a-zA-Z0-9_-]+\]\ \[ROUTE:\ [A-Z_]+\](\ \[ATTEMPT:\ [0-9]+\]\ \[EFFORT:\ [a-z]+\])? ]]; then
   echo "${BASH_REMATCH[0]}"
   sed -n '2{ /^Title: /p; q; }' "$SPEC_FILE"

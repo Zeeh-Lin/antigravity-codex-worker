@@ -5,7 +5,7 @@ param(
     [string]$WorkDir = (Get-Location).Path,
     [ValidateSet("read-only", "workspace-write", "danger-full-access")][string]$Sandbox = "workspace-write",
     [string]$Model = "gpt-6.3-astra",
-    [ValidateSet("", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")][string]$ReasoningEffort = "medium",
+    [ValidateSet("", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")][string]$ReasoningEffort = "low",
     [switch]$ResumeLast,
     [switch]$SkipGitCheck,
     [string[]]$Image = @(),
@@ -194,30 +194,7 @@ function Resolve-CodexExecutable {
     return $bestPath
 }
 
-$uuid = '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12} Codex CLI (prefer highest installed version)
-$codexExe = Resolve-CodexExecutable
-if (-not $codexExe) { Write-Error "[CODEX-WORKER] Could not locate codex executable."; exit 127 }
-
-# 2. Validate & prepare paths
-$WorkDir     = [System.IO.Path]::GetFullPath($WorkDir)
-$SpecFile    = [System.IO.Path]::GetFullPath($SpecFile)
-$SummaryFile = [System.IO.Path]::GetFullPath($SummaryFile)
-$LogFile     = [System.IO.Path]::GetFullPath($(if ($LogFile) { $LogFile } else { Get-CompanionPath $SummaryFile ".log" }))
-$DiffFile    = [System.IO.Path]::GetFullPath($(if ($DiffFile) { $DiffFile } else { Get-CompanionPath $SummaryFile ".patch" }))
-if (-not (Test-Path -LiteralPath $WorkDir -PathType Container)) { Write-Error "[CODEX-WORKER] WorkDir not found: $WorkDir"; exit 2 }
-if (-not (Test-Path -LiteralPath $SpecFile -PathType Leaf))     { Write-Error "[CODEX-WORKER] SpecFile not found: $SpecFile"; exit 2 }
-
-$specContent = Get-Content -LiteralPath $SpecFile -Raw -Encoding UTF8
-if ([string]::IsNullOrWhiteSpace($specContent)) { Write-Error "[CODEX-WORKER] SpecFile is empty: $SpecFile"; exit 2 }
-
-$summaryDir = Split-Path -Parent $SummaryFile
-foreach ($outPath in @($SummaryFile, $LogFile, $DiffFile)) {
-    $d = Split-Path -Parent $outPath
-    if ($d -and -not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
-    if (Test-Path -LiteralPath $outPath) { Remove-Item -LiteralPath $outPath -Force }
-}
-
-
+$uuid = '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$'
 if ($ResumeSession -and ($ResumeLast -or $ResumeSession -notmatch $uuid)) {
     [Console]::Error.WriteLine("Use one resume option and a session UUID")
     exit 2
@@ -238,6 +215,11 @@ if (-not (Test-Path -LiteralPath $SpecFile -PathType Leaf))     { Write-Error "[
 
 $specContent = Get-Content -LiteralPath $SpecFile -Raw -Encoding UTF8
 if ([string]::IsNullOrWhiteSpace($specContent)) { Write-Error "[CODEX-WORKER] SpecFile is empty: $SpecFile"; exit 2 }
+
+if (-not $PSBoundParameters.ContainsKey('ReasoningEffort') -and
+    $specContent -cmatch '^\[TASK: [a-zA-Z0-9_-]+\] \[ROUTE: PEER_REVIEW\]') {
+    $ReasoningEffort = "medium"
+}
 
 $summaryDir = Split-Path -Parent $SummaryFile
 foreach ($outPath in @($SummaryFile, $LogFile, $DiffFile)) {

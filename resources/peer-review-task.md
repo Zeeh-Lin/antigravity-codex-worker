@@ -1,4 +1,4 @@
-[TASK: {{TASK_ID}}] [ROUTE: PEER_REVIEW] [ATTEMPT: {{ATTEMPT}}] [EFFORT: {{EFFORT}}]
+[TASK: {{TASK_ID}}] [ROUTE: PEER_REVIEW] [ATTEMPT: {{ATTEMPT}}] [EFFORT: medium]
 Title: {{TITLE}}
 
 Start the final summary with the two lines above, copied exactly.
