@@ -107,7 +107,14 @@ CODEX_BIN="$(resolve_codex_bin || true)"
 
 header="$(head -n 1 "$SPEC_FILE" | tr -d '\r')"
 header="${header#$'\xef\xbb\xbf'}"
-if [[ "$EFFORT_SET" == 0 && "$header" =~ ^\[TASK:\ [a-zA-Z0-9_-]+\]\ \[ROUTE:\ PEER_REVIEW\] ]]; then
+if [[ "$header" =~ ^\[TASK:\ .*\[EFFORT:\ ([a-z]+)\] ]]; then
+  declared="${BASH_REMATCH[1]}"
+  if [[ $EFFORT_SET == 1 && $declared != "$REASONING_EFFORT" ]]; then
+    echo "Effort mismatch" >&2
+    exit 2
+  fi
+  REASONING_EFFORT="$declared"
+elif [[ "$EFFORT_SET" == 0 && "$header" =~ ^\[TASK:\ [a-zA-Z0-9_-]+\]\ \[ROUTE:\ PEER_REVIEW\] ]]; then
   REASONING_EFFORT="medium"
 fi
 

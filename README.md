@@ -1,11 +1,13 @@
 # antigravity-codex-worker
 
-Antigravity (agy) is the front end. It can answer repository questions, edit small changes locally or delegate implementation to Codex. One optional independent review can precede or follow execution. [SKILL.md](SKILL.md) is the routing entry point.
+Antigravity (agy) is the front end. It can answer repository questions, edit small changes locally or delegate implementation to Codex. One risk-based independent review can precede or follow execution. [SKILL.md](SKILL.md) is the routing entry point.
 
 ### Prerequisites
 - [Google Antigravity](https://antigravity.google/) IDE / CLI
 - [OpenAI Codex](https://github.com/openai/codex) CLI installed and signed in (`codex login` or via the OpenAI Codex desktop app)
 - `git` initialized in your target project (with at least one baseline commit recommended)
+
+Write goals use [cooperative leases](references/workspace.md) via Bash or PowerShell 7. Standalone legacy launchers do not acquire leases. See [delivery rules](references/outcomes.md). Run bash tests/smoke.sh in a disposable test environment.
 
 ### Installation
 
@@ -36,7 +38,7 @@ Enable collaboration for the project or explicitly invoke `codex-worker`. Genera
 | [ARCHITECT](references/architect.md) | High-risk writes, significant ambiguity or fallback | agy defines contracts, Codex implements, agy reviews and tests. Up to two reworks |
 | LOCAL | Small, known, low-risk edits cheaper to do locally | agy edits and verifies |
 | [DIRECT](references/direct.md) | Bounded low-risk implementation with cheap verification | Codex explores, agy checks key changes and independently verifies. One rework |
-| [PEER_REVIEW](references/peer-review.md) | Optional before, after or alone | One fresh read-only session. Independent hides the initial answer. Adversarial tests a proposal |
+| [PEER_REVIEW](references/peer-review.md) | Risk-based before, after or alone | One fresh read-only session. Independent hides the initial answer. Adversarial tests a proposal |
 
 ## 中文使用说明
 
@@ -55,13 +57,13 @@ DIRECT 派单前最多看一次短状态、定位两次路径。发现范围、�
 
 ## Launcher reference / 启动脚本
 
-See [the launch examples](SKILL.md#task-identity-and-boundaries). Pass the explicit sandbox. Defaults are `workspace-write` and `gpt-6.3-astra`. Only a first-line `[ROUTE: PEER_REVIEW]` task header selects `medium`. All other calls, including legacy specs, default to `low`. Explicit CLI overrides take precedence. Both launchers retain model, reasoning effort, image, skip-Git-check, log file, diff file and streaming options. Existing specs without a header still run.
+See [the launch examples](SKILL.md#task-identity-and-boundaries). Pass the explicit sandbox. Defaults are `workspace-write` and `gpt-6.3-astra`. An effort in the task header sets the default. Without it a first-line `[ROUTE: PEER_REVIEW]` task header selects `medium`. All other calls, including legacy specs, default to `low`. Explicit CLI settings must match any declared effort. Both launchers retain model, reasoning effort, image, skip-Git-check, log file, diff file and streaming options. Existing specs without a header still run.
 
 - [Bash](scripts/run-codex.sh) adds `--resume-session <uuid>`. [PowerShell](scripts/run-codex.ps1) adds `-ResumeSession <uuid>`. Use the original coding UUID. Legacy `--resume-last` / `-ResumeLast` remains mutually exclusive with explicit binding.
 - Codex `--json` provides the `thread.started` event. Logs and streamed output now contain JSONL and CLI diagnostics. A missing event yields `Session: UNKNOWN`. Never substitute a guessed UUID. Keep a separate summary path per attempt. The reported seconds cover the worker process only.
 - `Worker: OK` or `FAIL(code)` reports process exit. After failure inspect `Residual` paths and the patch. An incomplete scan falls back to current status, which can include earlier edits.
 - `Delta: OK` describes a completed Git snapshot comparison. `UNKNOWN` covers non-Git workspaces, errors and omitted untracked files over 1 MiB. Read-only dispatch skips snapshots and reports `SKIPPED(read-only)`. The launcher can still create task outputs and update `.git/info/exclude`.
-- `AutoCommitEligible: YES` is a per-attempt precheck. The launcher never commits. The controller applies the [eight gates](references/acceptance.md) across all attempts. Snapshots cannot identify concurrent writers. A later overlap may be prior task work. Verify ownership against the original baseline. If uncertain, preserve edits and skip the commit.
+- `AutoCommitEligible: YES` is a per-attempt precheck. The launcher never commits. The controller applies the [eight gates](references/commit.md) across all attempts. Snapshots cannot identify concurrent writers. A later overlap may be prior task work. Verify ownership against the original baseline. If uncertain, preserve edits and skip the commit.
 
 每轮用独立的 `<id>-<n>-summary.md`，对应日志与补丁为 `<id>-<n>.log`、`<id>-<n>.patch`。验收与提交分别输出 Task、Verification、AutoCommit。无法确认来源的并发改动、原有暂存、初始脏文件重叠或差异不完整都会阻止自动提交。脚本不会自动推送。
 
@@ -72,7 +74,7 @@ See [the launch examples](SKILL.md#task-identity-and-boundaries). Pass the expli
 Title: Correct parser boundary handling
 Extra Context Explored: parser.py — check delimiter handling
 [DISSENT: NO]
-[RESULT] task=20261217-143205-a7f2 route=DIRECT>ARCHITECT outcome=PASS retries=0 escalations=1 verify=PASS commit=SKIPPED
+[RESULT] task=20261217-143205-a7f2 route=DIRECT>ARCHITECT outcome=PASS retries=0 escalations=1 verify=PASS commit=SKIPPED dispatches=2 reworks=0 peer_reviews=0 review_verdict=NA implementation=PASS delivery=PASS workspace=/repo branch=main
 ```
 
 先检索裸 ID 串起两端会话。按 `[RESULT]` 去重计交付目标，按 `[ROUTE: DIRECT]` 抽查派单，按 `[DISSENT: YES]` 找异议。排除模板、引用和重复回执，核对实际摘要。`Extra Context Explored` 在 DIRECT 可能是必要探索，在 ARCHITECT 可能提示锚点遗漏。先确认本机两端均已索引，缺失字段记 N/A。

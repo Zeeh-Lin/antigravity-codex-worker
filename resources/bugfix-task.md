@@ -1,7 +1,8 @@
-[TASK: {{TASK_ID}}] [ROUTE: ARCHITECT] [ATTEMPT: {{ATTEMPT}}] [EFFORT: low]
+[TASK: {{TASK_ID}}] [ROUTE: ARCHITECT] [ATTEMPT: {{ATTEMPT}}] [EFFORT: {{EFFORT}}]
 Title: {{TITLE}}
 
 Start the final summary with the two lines above, copied exactly.
+Stay in the assigned checkout. Never switch branches or stage. Report skipped checks as UNVERIFIED and explain any coverage change.
 
 ## Verified Context Anchors
 - {{PATH}} → {{SYMBOL}} → {{ROLE}} → {{OPTIONAL_LINES}}

@@ -216,7 +216,14 @@ if (-not (Test-Path -LiteralPath $SpecFile -PathType Leaf))     { Write-Error "[
 $specContent = Get-Content -LiteralPath $SpecFile -Raw -Encoding UTF8
 if ([string]::IsNullOrWhiteSpace($specContent)) { Write-Error "[CODEX-WORKER] SpecFile is empty: $SpecFile"; exit 2 }
 
-if (-not $PSBoundParameters.ContainsKey('ReasoningEffort') -and
+if ($specContent -cmatch '^\[TASK: [^\r\n]*\[EFFORT: ([a-z]+)\]') {
+    $declared = $Matches[1]
+    if ($PSBoundParameters.ContainsKey('ReasoningEffort') -and $ReasoningEffort -cne $declared) {
+        Write-Error "Effort mismatch"
+        exit 2
+    }
+    $ReasoningEffort = $declared
+} elseif (-not $PSBoundParameters.ContainsKey('ReasoningEffort') -and
     $specContent -cmatch '^\[TASK: [a-zA-Z0-9_-]+\] \[ROUTE: PEER_REVIEW\]') {
     $ReasoningEffort = "medium"
 }
